@@ -2,6 +2,7 @@ package com.shelterpro.ui.screens
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +19,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -42,13 +46,13 @@ fun HomeScreen(vm: MainViewModel) {
         // ── Header ────────────────────────────────────────────────────────────
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "ShelterPro",
+                "ShelterPro",
                 style = MaterialTheme.typography.displayMedium,
                 color = ShelterBlue,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = "App Isolation  ·  Privacy Control",
+                "Freeze apps in-place  ·  Zero leaks",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -56,70 +60,72 @@ fun HomeScreen(vm: MainViewModel) {
 
         when (state.phase) {
             Phase.LOADING -> {
-                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ShelterBlue)
-                }
+                Box(
+                    Modifier.fillMaxWidth().height(220.dp),
+                    contentAlignment = Alignment.Center
+                ) { CircularProgressIndicator(color = ShelterBlue) }
             }
 
-            Phase.NEEDS_SETUP -> SetupCard(onSetup = { vm.setupWorkProfile() })
+            Phase.NEEDS_DEVICE_OWNER -> DeviceOwnerSetupCard()
 
             Phase.READY -> {
-                // Big toggle button
-                WorkProfileToggle(
-                    isEnabled = state.isWorkProfileEnabled,
-                    onToggle = { vm.toggleWorkProfile() }
-                )
-
-                // Stat row
+                // ── Stats row ─────────────────────────────────────────────────
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    StatChip(Modifier.weight(1f), Icons.Filled.Lock, ShelterBlue,
-                        "${state.shelterApps.size}", "Sheltered")
-                    StatChip(Modifier.weight(1f), Icons.Filled.AcUnit, FrozenBlue,
-                        "${state.shelterApps.count { it.isFrozen }}", "Frozen")
-                    StatChip(Modifier.weight(1f), Icons.Filled.PlayCircle, LiveGreen,
-                        "${state.shelterApps.count { !it.isFrozen }}", "Active")
+                    StatChip(
+                        Modifier.weight(1f), Icons.Filled.Apps, ShelterBlue,
+                        "${state.activeApps.size}", "Live"
+                    )
+                    StatChip(
+                        Modifier.weight(1f), Icons.Filled.AcUnit, FrozenBlue,
+                        "${state.shelterApps.size}", "Frozen"
+                    )
+                    StatChip(
+                        Modifier.weight(1f), Icons.Filled.PhoneAndroid, WarningAmber,
+                        "${state.systemApps.count { it.isFrozen }}", "Sys frozen"
+                    )
                 }
 
-                // Quick actions
-                QuickActionsCard(
-                    onFreezeAll = { vm.freezeAll() },
-                    onThawAll = { vm.unfreezeAll() },
+                // ── Master freeze card ────────────────────────────────────────
+                MasterFreezeCard(
+                    frozenCount = state.shelterApps.size,
+                    totalCount = state.activeApps.size + state.shelterApps.size,
+                    onFreezeAll = { vm.shelterAll() },
+                    onThawAll = { vm.unshelterAll() },
                     onRefresh = { vm.refreshAll() }
                 )
 
-                // Privacy facts
-                PrivacyInfoCard()
-            }
-
-            Phase.ERROR -> {
-                ErrorCard(
-                    message = state.errorMessage ?: "Unknown error",
-                    onRetry = { vm.initialize() }
-                )
+                // ── What happens when frozen ──────────────────────────────────
+                HowItWorksCard()
             }
         }
     }
 }
 
-// ── Work profile toggle ───────────────────────────────────────────────────────
+// ── Master freeze / thaw card ─────────────────────────────────────────────────
 
 @Composable
-fun WorkProfileToggle(isEnabled: Boolean, onToggle: () -> Unit) {
+fun MasterFreezeCard(
+    frozenCount: Int,
+    totalCount: Int,
+    onFreezeAll: () -> Unit,
+    onThawAll: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val allFrozen = frozenCount > 0 && frozenCount == totalCount
     val pulse = rememberInfiniteTransition(label = "pulse")
     val scale by pulse.animateFloat(
-        initialValue = 1f, targetValue = 1.06f,
+        initialValue = 1f, targetValue = 1.07f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "scale"
+        label = "s"
     )
 
-    val activeColor = if (isEnabled) LiveGreen else FrozenBlue
-    val bgGradient = if (isEnabled)
-        Brush.radialGradient(listOf(LiveGreen.copy(0.15f), Color.Transparent))
-    else
-        Brush.radialGradient(listOf(FrozenBlue.copy(0.15f), Color.Transparent))
+    val iconColor = if (allFrozen) FrozenBlue else if (frozenCount > 0) WarningAmber else LiveGreen
+    val icon = if (allFrozen) Icons.Filled.AcUnit
+               else if (frozenCount > 0) Icons.Filled.Pause
+               else Icons.Filled.PlayCircleFilled
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -127,79 +133,228 @@ fun WorkProfileToggle(isEnabled: Boolean, onToggle: () -> Unit) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         elevation = CardDefaults.cardElevation(4.dp)
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(bgGradient)
+                .background(
+                    Brush.radialGradient(listOf(iconColor.copy(0.12f), Color.Transparent))
+                )
                 .padding(28.dp),
-            contentAlignment = Alignment.Center
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            Box(
+                modifier = Modifier
+                    .size(90.dp)
+                    .scale(if (frozenCount > 0) scale else 1f)
+                    .clip(CircleShape)
+                    .background(iconColor.copy(0.15f)),
+                contentAlignment = Alignment.Center
             ) {
-                // Pulsing icon circle
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .scale(if (isEnabled) scale else 1f)
-                        .clip(CircleShape)
-                        .background(activeColor.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
+                Icon(icon, null, tint = iconColor, modifier = Modifier.size(44.dp))
+            }
+
+            Text(
+                text = when {
+                    frozenCount == 0 -> "All Apps Active"
+                    frozenCount == totalCount -> "All Apps Frozen"
+                    else -> "$frozenCount of $totalCount Apps Frozen"
+                },
+                style = MaterialTheme.typography.titleLarge,
+                color = iconColor
+            )
+
+            Text(
+                text = when {
+                    frozenCount == 0 ->
+                        "Tap below to freeze apps into the shelter.\nFrozen apps have zero internet, zero permissions, zero background activity."
+                    frozenCount == totalCount ->
+                        "All sheltered apps are dead.\nNo internet, no hardware, no background activity.\nTap Resume to instantly bring any app back."
+                    else ->
+                        "$frozenCount app${if (frozenCount > 1) "s are" else " is"} frozen in the shelter.\nTap an app in the Shelter tab to thaw it individually."
+                },
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onFreezeAll,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FrozenBlue,
+                        contentColor = Color(0xFF001830)
+                    )
                 ) {
-                    Icon(
-                        imageVector = if (isEnabled) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                        contentDescription = null,
-                        tint = activeColor,
-                        modifier = Modifier.size(46.dp)
+                    Icon(Icons.Filled.AcUnit, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Freeze All", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onThawAll,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveGreen),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, LiveGreen.copy(0.6f))
+                ) {
+                    Icon(Icons.Filled.WbSunny, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Thaw All", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            TextButton(onClick = onRefresh) {
+                Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Refresh", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+// ── Device Owner setup card ───────────────────────────────────────────────────
+
+@Composable
+fun DeviceOwnerSetupCard() {
+    val clipboard = LocalClipboardManager.current
+    val adbCommand = "adb shell dpm set-device-owner com.shelterpro/.admin.ShelterDeviceAdminReceiver"
+    var copied by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        elevation = CardDefaults.cardElevation(6.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.AdminPanelSettings, null,
+                    tint = ShelterBlue, modifier = Modifier.size(36.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("One-Time Setup Required", style = MaterialTheme.typography.titleLarge)
+            }
+
+            Text(
+                "ShelterPro freezes apps using Android's Device Owner API — " +
+                "the same mechanism used by enterprise MDM systems. " +
+                "This requires a one-time ADB command (no root needed).",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text("Steps:", fontWeight = FontWeight.SemiBold)
+            listOf(
+                "Enable USB debugging on your phone (Settings → Developer options)",
+                "Connect to PC via USB or use wireless ADB",
+                "Run the command below in a terminal",
+                "Open ShelterPro — it will detect Device Owner automatically"
+            ).forEachIndexed { i, step ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ShelterBlue,
+                        modifier = Modifier.size(22.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("${i + 1}", fontSize = 11.sp, color = Color.White,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(step, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.align(Alignment.CenterVertically))
+                }
+            }
+
+            // ADB command box
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = Surface900)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("ADB Command",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OnSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        adbCommand,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = FrozenBlue,
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
                     )
                 }
+            }
 
-                Text(
-                    text = if (isEnabled) "SHELTER ACTIVE" else "SHELTER FROZEN",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = activeColor,
-                    letterSpacing = 2.sp
+            Button(
+                onClick = {
+                    clipboard.setText(AnnotatedString(adbCommand))
+                    copied = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ShelterBlue)
+            ) {
+                Icon(
+                    if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                    null, modifier = Modifier.size(18.dp)
                 )
+                Spacer(Modifier.width(8.dp))
+                Text(if (copied) "Copied!" else "Copy Command")
+            }
+        }
+    }
+}
 
-                Text(
-                    text = if (isEnabled)
-                        "Work profile is running.\nSheltered apps can use internet & hardware."
-                    else
-                        "Work profile is paused.\nAll sheltered apps are completely isolated — no internet, no hardware, no background activity.",
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+// ── How it works card ─────────────────────────────────────────────────────────
 
-                Button(
-                    onClick = onToggle,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isEnabled) DangerRed else LiveGreen,
-                        contentColor = Color.White
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(6.dp)
+@Composable
+fun HowItWorksCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = ShelterBlue.copy(0.07f))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.PrivacyTip, null,
+                    tint = ShelterBlue, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("When an app is Frozen", style = MaterialTheme.typography.titleMedium)
+            }
+
+            listOf(
+                Icons.Filled.WifiOff to "Zero internet — no data sent or received",
+                Icons.Filled.NoPhotography to "Camera, mic, location, contacts: force-denied",
+                Icons.Filled.BatteryFull to "Zero battery drain — all processes killed",
+                Icons.Filled.Apps to "Removed from launcher — invisible to other apps",
+                Icons.Filled.PlayArrow to "Instant thaw — back to normal in under a second",
+                Icons.Filled.Storage to "App data preserved — no reinstall ever needed"
+            ).forEach { (icon, text) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isEnabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = null
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = if (isEnabled) "Freeze Work Profile" else "Resume Work Profile",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Icon(icon, null, tint = ShelterBlue, modifier = Modifier.size(14.dp))
+                    Text(text, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
 }
 
-// ── Stat chip ─────────────────────────────────────────────────────────────────
+// ── Shared composables ────────────────────────────────────────────────────────
 
 @Composable
 fun StatChip(
@@ -212,7 +367,7 @@ fun StatChip(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.12f))
+        colors = CardDefaults.cardColors(containerColor = color.copy(0.12f))
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -224,160 +379,6 @@ fun StatChip(
                 color = color, fontWeight = FontWeight.ExtraBold)
             Text(label, style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-// ── Quick actions card ────────────────────────────────────────────────────────
-
-@Composable
-fun QuickActionsCard(onFreezeAll: () -> Unit, onThawAll: () -> Unit, onRefresh: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Quick Actions", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = onFreezeAll,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = FrozenBlue)
-                ) {
-                    Icon(Icons.Filled.AcUnit, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Freeze All")
-                }
-                Button(
-                    onClick = onThawAll,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LiveGreen, contentColor = Color(0xFF003300))
-                ) {
-                    Icon(Icons.Filled.WbSunny, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Thaw All")
-                }
-            }
-            TextButton(
-                onClick = onRefresh,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            ) {
-                Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Refresh App List")
-            }
-        }
-    }
-}
-
-// ── Setup card ────────────────────────────────────────────────────────────────
-
-@Composable
-fun SetupCard(onSetup: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        elevation = CardDefaults.cardElevation(6.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Security, null,
-                    tint = ShelterBlue, modifier = Modifier.size(36.dp))
-                Spacer(Modifier.width(12.dp))
-                Text("Set Up Work Profile", style = MaterialTheme.typography.titleLarge)
-            }
-
-            Text(
-                "ShelterPro uses Android's built-in Work Profile (the same technology as Samsung Secure Folder) to create a completely isolated space for apps.\n\n" +
-                "Apps inside the shelter:\n" +
-                "  • Cannot see your contacts, photos, or messages\n" +
-                "  • Cannot access camera, mic, or location (when blocked)\n" +
-                "  • Are fully paused when frozen — no internet, no background activity\n" +
-                "  • Can be instantly resumed without reinstalling",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Button(
-                onClick = onSetup,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ShelterBlue)
-            ) {
-                Icon(Icons.Filled.Add, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Begin Setup", style = MaterialTheme.typography.titleMedium)
-            }
-        }
-    }
-}
-
-// ── Error card ────────────────────────────────────────────────────────────────
-
-@Composable
-fun ErrorCard(message: String, onRetry: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = DangerRed.copy(0.1f))
-    ) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Error, null, tint = DangerRed)
-                Spacer(Modifier.width(8.dp))
-                Text("Connection Error", style = MaterialTheme.typography.titleMedium, color = DangerRed)
-            }
-            Text(message, style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(
-                onClick = onRetry,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
-            ) {
-                Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Retry")
-            }
-        }
-    }
-}
-
-// ── Privacy info ──────────────────────────────────────────────────────────────
-
-@Composable
-fun PrivacyInfoCard() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = ShelterBlue.copy(0.07f))
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.PrivacyTip, null,
-                    tint = ShelterBlue, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("How ShelterPro Protects You", style = MaterialTheme.typography.titleMedium)
-            }
-            listOf(
-                Icons.Filled.WifiOff to "Network isolation via Android VPN when frozen",
-                Icons.Filled.LockPerson to "App data is sandboxed from your personal profile",
-                Icons.Filled.NoPhotography to "Camera, mic & location can be permanently blocked",
-                Icons.Filled.PhoneAndroid to "Even system apps can be isolated in the work profile"
-            ).forEach { (icon, text) ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(icon, null, tint = ShelterBlue, modifier = Modifier.size(14.dp))
-                    Text(text, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
         }
     }
 }

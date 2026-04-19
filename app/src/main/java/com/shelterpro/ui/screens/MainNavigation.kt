@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.*
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
@@ -18,7 +17,7 @@ import com.shelterpro.viewmodel.MainViewModel
 
 sealed class Screen(val route: String, val label: String, val icon: ImageVector) {
     object Home     : Screen("home",     "Home",     Icons.Filled.Home)
-    object Shelter  : Screen("shelter",  "Shelter",  Icons.Filled.Lock)
+    object Shelter  : Screen("shelter",  "Frozen",   Icons.Filled.AcUnit)
     object Apps     : Screen("apps",     "Apps",     Icons.Filled.Apps)
     object Settings : Screen("settings", "Settings", Icons.Filled.Settings)
 }
@@ -32,9 +31,7 @@ fun MainNavigation() {
 
     Scaffold(
         bottomBar = {
-            NavigationBar(
-                modifier = Modifier.navigationBarsPadding()
-            ) {
+            NavigationBar(modifier = Modifier.navigationBarsPadding()) {
                 val backStack by navController.currentBackStackEntryAsState()
                 val current = backStack?.destination
                 bottomNavItems.forEach { screen ->

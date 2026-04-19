@@ -1,8 +1,5 @@
 package com.shelterpro.ui.screens
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,10 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.shelterpro.model.AppInfo
 import com.shelterpro.ui.theme.*
 import com.shelterpro.viewmodel.MainViewModel
@@ -26,22 +23,35 @@ import com.shelterpro.viewmodel.MainViewModel
 @Composable
 fun AppsScreen(vm: MainViewModel) {
     val state by vm.state.collectAsState()
-    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    var showSystemApps by remember { mutableStateOf(false) }
+    var showSystem by remember { mutableStateOf(false) }
 
-    val apps = state.mainApps.filter { it.label.contains(query, ignoreCase = true) }
+    val apps = if (showSystem)
+        state.systemApps.filter { it.label.contains(query, ignoreCase = true) }
+    else
+        state.activeApps.filter { it.label.contains(query, ignoreCase = true) }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         TopAppBar(
-            title = { Text("Your Apps", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    if (showSystem) "System Apps" else "Active Apps",
+                    fontWeight = FontWeight.Bold
+                )
+            },
             actions = {
-                IconButton(onClick = { showSystemApps = !showSystemApps }) {
+                IconButton(onClick = { vm.shelterAll() }) {
+                    Icon(Icons.Filled.AcUnit, "Freeze All", tint = FrozenBlue)
+                }
+                IconButton(onClick = { showSystem = !showSystem }) {
                     Icon(
-                        if (showSystemApps) Icons.Filled.Apps else Icons.Filled.PhoneAndroid,
-                        "Toggle view",
-                        tint = if (showSystemApps) ShelterBlue else MaterialTheme.colorScheme.onSurface
+                        if (showSystem) Icons.Filled.Person else Icons.Filled.PhoneAndroid,
+                        "Toggle system apps",
+                        tint = if (showSystem) WarningAmber else MaterialTheme.colorScheme.onSurface
                     )
                 }
             },
@@ -56,13 +66,11 @@ fun AppsScreen(vm: MainViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text("Search apps to clone…") },
+            placeholder = { Text(if (showSystem) "Search system apps…" else "Search active apps…") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Filled.Clear, null)
-                    }
+                    IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, null) }
                 }
             },
             singleLine = true,
@@ -73,92 +81,157 @@ fun AppsScreen(vm: MainViewModel) {
             )
         )
 
-        // Instruction banner
+        // Banner
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             shape = RoundedCornerShape(10.dp),
-            colors = CardDefaults.cardColors(containerColor = ShelterBlue.copy(0.1f))
+            colors = CardDefaults.cardColors(containerColor = FrozenBlue.copy(0.08f))
         ) {
             Row(
                 modifier = Modifier.padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.Info, null, tint = ShelterBlue, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Info, null, tint = FrozenBlue, modifier = Modifier.size(16.dp))
                 Text(
-                    "Tap ⊕ to clone an app into your isolated work profile",
+                    if (showSystem)
+                        "Tap ❄ to freeze system bloatware (YouTube, Gmail, etc.)"
+                    else
+                        "Tap ❄ to freeze any app — it disappears from launcher but data is safe",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(apps, key = { it.packageName }) { app ->
-                val inShelter = vm.isInShelter(app.packageName)
-                AppCloneItem(
-                    app = app,
-                    isInShelter = inShelter,
-                    onClone = { installAppInWorkProfile(context, app.packageName) },
-                    onOpenInMain = {
-                        context.packageManager.getLaunchIntentForPackage(app.packageName)
-                            ?.let { context.startActivity(it) }
-                    }
-                )
+        if (apps.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.CheckCircle, null,
+                        modifier = Modifier.size(64.dp),
+                        tint = LiveGreen.copy(0.4f))
+                    Text(
+                        "All apps are frozen!",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Text(
+                        "Check the Shelter tab to thaw any app",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-            item { Spacer(Modifier.height(80.dp)) }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(apps, key = { it.packageName }) { app ->
+                    LiveAppRow(
+                        app = app,
+                        onFreeze = { vm.shelterApp(app.packageName) }
+                    )
+                }
+                item { Spacer(Modifier.height(80.dp)) }
+            }
         }
     }
 }
 
 @Composable
-fun AppCloneItem(
-    app: AppInfo,
-    isInShelter: Boolean,
-    onClone: () -> Unit,
-    onOpenInMain: () -> Unit
-) {
+fun LiveAppRow(app: AppInfo, onFreeze: () -> Unit) {
+    var showConfirm by remember { mutableStateOf(false) }
+
+    if (showConfirm) {
+        AlertDialog(
+            onDismissRequest = { showConfirm = false },
+            icon = { Icon(Icons.Filled.AcUnit, null, tint = FrozenBlue) },
+            title = { Text("Freeze \"${app.label}\"?") },
+            text = {
+                Text(
+                    "The app will be removed from your launcher and all its processes will stop. " +
+                    "Your data is completely safe — thaw it any time from the Shelter tab to use it again."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showConfirm = false; onFreeze() },
+                    colors = ButtonDefaults.buttonColors(containerColor = FrozenBlue,
+                        contentColor = androidx.compose.ui.graphics.Color(0xFF001830))
+                ) {
+                    Icon(Icons.Filled.AcUnit, null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Freeze")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isInShelter)
-                ShelterBlue.copy(0.08f) else MaterialTheme.colorScheme.surfaceVariant
-        )
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // App initial badge
+            // App badge
             Surface(
                 modifier = Modifier.size(46.dp),
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
+                color = if (app.isSystem) WarningAmber.copy(0.15f)
+                        else ShelterBlue.copy(0.15f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         app.label.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (app.isSystem) WarningAmber else ShelterBlue
                     )
                 }
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    app.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        app.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (app.isSystem) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = WarningAmber.copy(0.15f)
+                        ) {
+                            Text(
+                                "SYSTEM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WarningAmber,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     app.packageName,
                     style = MaterialTheme.typography.bodyMedium,
@@ -168,51 +241,16 @@ fun AppCloneItem(
                 )
             }
 
-            if (isInShelter) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = LiveGreen.copy(0.15f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Filled.CheckCircle, null,
-                            tint = LiveGreen, modifier = Modifier.size(14.dp))
-                        Text("In Shelter",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LiveGreen)
-                    }
-                }
-            } else {
-                FilledTonalIconButton(
-                    onClick = onClone,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = ShelterBlue.copy(0.18f),
-                        contentColor = ShelterBlue
-                    )
-                ) {
-                    Icon(Icons.Filled.AddCircle, "Clone to Shelter")
-                }
+            // Freeze button
+            FilledTonalIconButton(
+                onClick = { showConfirm = true },
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = FrozenBlue.copy(0.15f),
+                    contentColor = FrozenBlue
+                )
+            ) {
+                Icon(Icons.Filled.AcUnit, contentDescription = "Freeze")
             }
         }
-    }
-}
-
-/**
- * Triggers the Play Store / package installer to install the given package
- * inside the work profile. Android routes the install to the active profile.
- */
-private fun installAppInWorkProfile(context: Context, packageName: String) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        data = Uri.parse("market://details?id=$packageName")
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(intent) }.onFailure {
-        // Fallback to web Play Store
-        val web = Intent(Intent.ACTION_VIEW,
-            Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))
-        runCatching { context.startActivity(web) }
     }
 }

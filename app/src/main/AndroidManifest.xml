@@ -2,22 +2,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Required permissions -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.BIND_DEVICE_ADMIN" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="android.permission.DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Needed to list all installed apps -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- For usage stats / data monitoring -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -32,7 +27,7 @@
         android:theme="@style/Theme.ShelterPro"
         android:extractNativeLibs="false">
 
-        <!-- ─── Main UI Activity ─── -->
+        <!-- ─── Main UI ─── -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -44,24 +39,7 @@
             </intent-filter>
         </activity>
 
-        <!-- ─── Work-profile provisioning entry point ─── -->
-        <activity
-            android:name=".setup.SetupActivity"
-            android:exported="true"
-            android:theme="@style/Theme.ShelterPro">
-            <intent-filter>
-                <action android:name="android.app.action.PROVISION_MANAGED_PROFILE" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
-
-        <!-- ─── Invisible trampoline: used by work-profile to trigger startup ─── -->
-        <activity
-            android:name=".setup.WorkStartupActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.NoDisplay" />
-
-        <!-- ─── Device Admin / Profile Owner receiver ─── -->
+        <!-- ─── Device Admin Receiver (Device Owner required) ─── -->
         <receiver
             android:name=".admin.ShelterDeviceAdminReceiver"
             android:exported="true"
@@ -71,25 +49,12 @@
                 android:resource="@xml/device_admin" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-                <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
-        <!-- ─── Work-profile AIDL service (runs as Profile Owner) ─── -->
-        <service
-            android:name=".service.ShelterService"
-            android:exported="true"
-            android:permission="android.permission.BIND_DEVICE_ADMIN" />
-
-        <!-- ─── Main-profile host service (receives binder from work profile) ─── -->
-        <service
-            android:name=".service.ShelterHostService"
-            android:exported="true"
-            android:permission="android.permission.BIND_DEVICE_ADMIN" />
-
-        <!-- ─── VPN service for network isolation ─── -->
+        <!-- ─── VPN service — local network isolation ─── -->
         <service
             android:name=".service.NetworkVpnService"
             android:exported="false"
@@ -120,17 +85,6 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
-
-        <!-- FileProvider for APK sharing across profiles -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
 
     </application>
 </manifest>

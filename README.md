@@ -1,131 +1,115 @@
 # ShelterPro
 
-**Privacy-first Android app isolation using Android Work Profile.**
+**Freeze any installed app in-place. No cloning. No work profile. Instant thaw.**
 
-Move any app into an isolated "shelter" that cuts internet, hardware, and permissions.
-Instantly freeze apps to a dead state — then thaw them in one tap when you need them.
-No root required.
+Move your actual installed apps into a dead state — zero internet, zero permissions,
+zero background activity. When you need one, thaw it in one tap and it picks up
+exactly where it left off, data intact.
 
 ---
 
-## What It Does
+## The Problem It Solves
 
-ShelterPro uses Android's built-in **Work Profile** (the same technology behind Samsung Secure Folder and Google's enterprise MDM) to create a completely isolated sandbox.
+You have apps you need occasionally but don't want running all the time
+(banking apps, social media, games, bloatware). You don't want to:
 
-| Feature | Details |
+- Uninstall → reinstall every time (tedious, slow, lose data)
+- Keep them installed (drain battery, leak data, use background internet)
+
+ShelterPro freezes them in-place — data safe, instantly resumable, completely dead when not needed.
+
+---
+
+## What Happens When an App Is Frozen
+
+| Resource | Status |
 |---|---|
-| **App isolation** | Sheltered apps cannot access your contacts, photos, SMS, or call history |
-| **One-tap freeze** | Pauses all work-profile apps instantly — no background activity, no battery drain |
-| **Network isolation** | Optional local VPN drops all traffic from the work profile |
-| **Permission control** | Camera, microphone, location, contacts permanently blocked (per Profile Owner API) |
-| **System app support** | Enable hidden system apps (YouTube, Maps, Play Store) inside the shelter |
-| **Auto-freeze on lock** | Every time your screen locks, work profile freezes automatically |
-| **Quick Settings tile** | Freeze/thaw from your notification shade without opening the app |
-| **Instant thaw** | Going from frozen → active is instant — apps pick up right where they left off |
+| Internet | ❌ Blocked (processes killed, VPN layer available) |
+| Camera | ❌ Force-denied via Device Owner API |
+| Microphone | ❌ Force-denied |
+| Location | ❌ Force-denied |
+| Contacts / SMS / Call logs | ❌ Force-denied |
+| Background activity | ❌ All processes killed via setPackagesSuspended() |
+| Launcher icon | ❌ Hidden via setApplicationHidden() |
+| App data | ✅ Fully preserved |
+| Thaw time | ✅ Under 1 second |
 
 ---
 
-## How Is This Different From Just Uninstalling?
+## How It Works (Technical)
 
-| Uninstall / Reinstall | ShelterPro |
-|---|---|
-| Lose all app data every time | Data preserved across freeze/thaw cycles |
-| Takes minutes + re-login | Thaw in under 1 second |
-| App can still track you when installed | When frozen: zero permissions, zero network, zero background |
-
----
-
-## Architecture
+No root. No cloning. No work profile. Uses Android's **Device Owner API**:
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  Personal Profile (your normal Android)                      │
-│                                                              │
-│  ShelterPro UI ──► ShelterHostService (AIDL host)           │
-│                          ▲                                   │
-│                          │  bindDeviceAdminServiceAsUser     │
-│                          │  (work → main)                   │
-└──────────────────────────┼──────────────────────────────────┘
-                           │
-┌──────────────────────────┼──────────────────────────────────┐
-│  Work Profile (isolated sandbox)                             │
-│                          │                                   │
-│  ShelterService ─────────┘  (Profile Owner + AIDL server)   │
-│    • freezeApp / unfreezeApp via DevicePolicyManager         │
-│    • revokePermission via DPM.setPermissionGrantState        │
-│    • enableSystemApp via DPM.enableSystemApp                 │
-│                                                              │
-│  NetworkVpnService  (drops all outbound packets)             │
-│  AutoFreezeService  (listens for ACTION_SCREEN_OFF)          │
-└─────────────────────────────────────────────────────────────┘
+shelterApp(packageName):
+  DPM.setPackagesSuspended(admin, [pkg], true)   // kill all processes
+  DPM.setApplicationHidden(admin, pkg, true)     // remove from launcher
+  DPM.setPermissionGrantState(DENIED) × 12 perms // block hardware access
+
+unshelterApp(packageName):
+  DPM.setPackagesSuspended(admin, [pkg], false)  // resume (instant)
+  DPM.setApplicationHidden(admin, pkg, false)    // back in launcher
 ```
 
-**Cross-profile IPC:** The work profile's `ShelterService` (running as Profile Owner) calls
-`DevicePolicyManager.bindDeviceAdminServiceAsUser()` to reach back into the main profile's
-`ShelterHostService`. The main-profile UI then retrieves the work-profile AIDL binder
-from its local host service — no special permissions needed on the main side.
+The same APIs are used by enterprise MDM systems (Google Workspace, etc.)
+to manage corporate devices — battle-tested, stable, no root required.
 
 ---
 
-## Setup (First-Time, Two Minutes)
+## Setup (One-Time, 2 Minutes)
 
-1. Install **ShelterPro** on your device.
-2. Open the app → tap **"Begin Setup"**.
-3. Android's built-in Work Profile wizard opens — follow the steps (no ADB needed).
-4. The app is automatically installed in the work profile and becomes its Profile Owner.
-5. Done. Start cloning apps into the shelter from the **Apps** tab.
+### Step 1: Install ShelterPro
+
+Install the APK on your Android 8+ device.
+
+### Step 2: Grant Device Owner (one ADB command)
+
+Connect your phone to a PC with USB debugging enabled, then run:
+
+```bash
+adb shell dpm set-device-owner com.shelterpro/.admin.ShelterDeviceAdminReceiver
+```
+
+**Copy button is available inside the app on the setup screen.**
+
+### Step 3: Open ShelterPro
+
+It auto-detects Device Owner. You're ready.
 
 ---
 
-## Tech Stack
+## Features
 
-- **Kotlin** + **Jetpack Compose** (Material 3, dark theme)
-- **Android Work Profile** (Managed Profile API, `DevicePolicyManager`)
-- **AIDL** cross-profile IPC (`IShelterService`, `IShelterHostService`)
-- **DataStore** for settings persistence
-- **VpnService** for network isolation
-- **Quick Settings Tile** (`TileService`)
-- Min SDK: **Android 8.0 (API 26)** · Target: **Android 15 (API 35)**
+| Feature | How |
+|---|---|
+| Freeze any user app | `setPackagesSuspended` + `setApplicationHidden` |
+| Freeze system apps (bloatware) | Same APIs, guarded whitelist |
+| Force-deny 12 privacy permissions | `setPermissionGrantState(DENIED)` |
+| Instant thaw | Reverse the above in one tap |
+| Freeze All / Thaw All | Bulk operations |
+| Auto-freeze on screen lock | Foreground service + `ACTION_SCREEN_OFF` |
+| Quick Settings tile | `TileService` — freeze/thaw without opening app |
+| Network isolation (VPN layer) | Local VPN drops all traffic from frozen apps |
+| Preserve data | App is hidden, not uninstalled |
 
 ---
 
 ## Building
 
-Requires Android Studio Hedgehog or newer and Android SDK 35.
+Requires Android Studio Hedgehog+ and Android SDK 35.
 
 ```bash
 git clone https://github.com/ashutosh/ShelterPro
 cd ShelterPro
-# Open in Android Studio and run, or:
+# Open in Android Studio → Run
+# or:
 ./gradlew assembleDebug
-# APK at: app/build/outputs/apk/debug/app-debug.apk
-```
-
-Install on device:
-```bash
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
 
-## Privacy Policy
+## Privacy
 
-ShelterPro does not collect, transmit, or store any data outside your device.
-All operations happen locally using Android system APIs.
-The VPN service drops packets locally — it does not route traffic through any server.
-
----
-
-## Inspired By
-
-- [Shelter](https://github.com/PeterCxy/Shelter) — original work-profile isolation app (Java)
-- [Island](https://island.oasisfeng.com/) — feature-rich commercial alternative
-
-ShelterPro improves on Shelter with:
-- Modern Kotlin + Compose rewrite
-- VPN-based network isolation (new)
-- Auto-freeze on screen lock (new)
-- Per-app permission panel (new)
-- System app UI (new)
-- Quick Settings tile (new)
-- Dark-first GitHub-style UI
+ShelterPro collects zero data. All operations are local Android system API calls.
+The VPN service drops packets locally — no traffic is routed through any server.

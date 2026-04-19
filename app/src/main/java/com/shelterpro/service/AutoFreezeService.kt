@@ -14,26 +14,24 @@ import androidx.lifecycle.lifecycleScope
 import com.shelterpro.MainActivity
 import com.shelterpro.R
 import com.shelterpro.ShelterApplication
-import com.shelterpro.admin.WorkProfileManager
+import com.shelterpro.admin.ShelterManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service that listens for screen-lock events and auto-freezes
- * all work-profile apps when the screen locks (if enabled in Settings).
+ * Foreground service that auto-freezes all sheltered apps (and suspends any
+ * live apps if configured) when the screen locks.
  */
 class AutoFreezeService : LifecycleService() {
 
-    private val workProfileManager by lazy { WorkProfileManager(this) }
+    private val shelterManager by lazy { ShelterManager(this) }
 
     private val screenLockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                Log.i(TAG, "Screen locked — auto-freezing work profile")
+                Log.i(TAG, "Screen locked — sheltering all apps")
                 lifecycleScope.launch(Dispatchers.IO) {
-                    workProfileManager.connectToWorkProfile { service ->
-                        runCatching { service?.freezeAll() }
-                    }
+                    runCatching { shelterManager.shelterAll() }
                 }
             }
         }
@@ -52,7 +50,7 @@ class AutoFreezeService : LifecycleService() {
     }
 
     private fun buildNotification(): Notification {
-        val tapIntent = PendingIntent.getActivity(
+        val tap = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
@@ -61,7 +59,7 @@ class AutoFreezeService : LifecycleService() {
             .setSmallIcon(R.drawable.ic_shelter_tile)
             .setContentTitle(getString(R.string.notification_autofreeze_title))
             .setContentText(getString(R.string.notification_autofreeze_text))
-            .setContentIntent(tapIntent)
+            .setContentIntent(tap)
             .setOngoing(true)
             .build()
     }
@@ -70,10 +68,10 @@ class AutoFreezeService : LifecycleService() {
         private const val NOTIF_ID = 9001
         private const val TAG = "AutoFreezeService"
 
-        fun start(context: Context) =
-            context.startService(Intent(context, AutoFreezeService::class.java))
+        fun start(ctx: Context) =
+            ctx.startService(Intent(ctx, AutoFreezeService::class.java))
 
-        fun stop(context: Context) =
-            context.stopService(Intent(context, AutoFreezeService::class.java))
+        fun stop(ctx: Context) =
+            ctx.stopService(Intent(ctx, AutoFreezeService::class.java))
     }
 }

@@ -2,19 +2,6 @@
 <resources>
     <string name="app_name">ShelterPro</string>
     <string name="tile_label">ShelterPro</string>
-    <string name="tile_subtitle_active">Profile Active</string>
-    <string name="tile_subtitle_frozen">Profile Frozen</string>
-
-    <string name="setup_title">Set Up Shelter</string>
-    <string name="setup_description">ShelterPro uses Android\'s Work Profile to create a completely isolated space for your apps. Apps inside cannot access your contacts, photos, messages, or any personal data.</string>
-    <string name="setup_begin">Begin Setup</string>
-
-    <string name="home_title">ShelterPro</string>
-    <string name="home_subtitle">App Isolation &amp; Privacy Control</string>
-    <string name="profile_active">Shelter ACTIVE</string>
-    <string name="profile_frozen">Shelter FROZEN</string>
-    <string name="freeze_all">Freeze All</string>
-    <string name="thaw_all">Thaw All</string>
 
     <string name="channel_autofreeze_name">Auto-Freeze</string>
     <string name="channel_autofreeze_desc">Notifications for auto-freeze events</string>

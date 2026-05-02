@@ -8,3 +8,10 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# Vendored Maven deps (offline-build cache; regenerate via gradle)
+local-maven/
+
+# Editor / agent
+.vscode/
+.claude/

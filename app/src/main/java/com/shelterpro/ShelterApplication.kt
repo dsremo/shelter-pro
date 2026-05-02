@@ -3,16 +3,12 @@ package com.shelterpro
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.content.Context
-import com.shelterpro.admin.ShelterDeviceAdminReceiver
 
 class ShelterApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
         createNotificationChannels()
     }
 
@@ -25,18 +21,18 @@ class ShelterApplication : Application() {
                 NotificationManager.IMPORTANCE_LOW
             ).apply { description = getString(R.string.channel_autofreeze_desc) }
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_VPN, "Network Block", NotificationManager.IMPORTANCE_LOW)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ADB_SETUP, "ShelterPro Setup", NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = "ADB setup reminders" }
+        )
     }
 
     companion object {
         const val CHANNEL_AUTOFREEZE = "autofreeze"
-
-        lateinit var instance: ShelterApplication
-            private set
-
-        val adminComponent: ComponentName
-            get() = ComponentName(instance, ShelterDeviceAdminReceiver::class.java)
-
-        fun dpm(): DevicePolicyManager =
-            instance.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        const val CHANNEL_VPN = "vpn_block"
+        const val CHANNEL_ADB_SETUP = "shelter_adb_setup"
     }
 }

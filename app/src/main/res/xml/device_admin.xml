@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- No <uses-policies> needed: Device Owner status exposes the full DPM API regardless.
+     Declaring unused policies only inflates the attack surface. -->
 <device-admin>
     <uses-policies>
-        <wipe-data />
-        <reset-password />
     </uses-policies>
 </device-admin>

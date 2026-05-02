@@ -2,6 +2,7 @@ package com.shelterpro.ui.screens
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -31,8 +32,53 @@ import com.shelterpro.viewmodel.MainViewModel
 import com.shelterpro.viewmodel.Phase
 
 @Composable
-fun HomeScreen(vm: MainViewModel) {
+fun HomeScreen(
+    vm: MainViewModel,
+    onNavigateToApps: () -> Unit = {},
+    onNavigateToFrozen: () -> Unit = {},
+) {
     val state by vm.state.collectAsState()
+    var confirmAction by remember { mutableStateOf<BulkAction?>(null) }
+
+    confirmAction?.let { action ->
+        var typed by remember(action) { mutableStateOf("") }
+        val match = typed.equals(action.typedConfirmation, ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { confirmAction = null },
+            icon = { Icon(action.icon, null, tint = action.color) },
+            title = { Text(action.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(action.body)
+                    Text(
+                        "Type ${action.typedConfirmation} to confirm:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = typed,
+                        onValueChange = { typed = it },
+                        singleLine = true,
+                        placeholder = { Text(action.typedConfirmation) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { confirmAction = null; action.run(vm) },
+                    enabled = match,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = action.color,
+                        contentColor = Color(0xFF002000)
+                    )
+                ) { Text(action.confirm) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmAction = null }) { Text("Cancel") }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -66,7 +112,7 @@ fun HomeScreen(vm: MainViewModel) {
                 ) { CircularProgressIndicator(color = ShelterBlue) }
             }
 
-            Phase.NEEDS_DEVICE_OWNER -> DeviceOwnerSetupCard()
+            Phase.NEEDS_ADB_TCP -> AdbSetupCard(onRefresh = { vm.initialize() })
 
             Phase.READY -> {
                 // ── Stats row ─────────────────────────────────────────────────
@@ -76,15 +122,18 @@ fun HomeScreen(vm: MainViewModel) {
                 ) {
                     StatChip(
                         Modifier.weight(1f), Icons.Filled.Apps, ShelterBlue,
-                        "${state.activeApps.size}", "Live"
+                        "${state.activeApps.size}", "Active",
+                        onClick = onNavigateToApps,
                     )
                     StatChip(
                         Modifier.weight(1f), Icons.Filled.AcUnit, FrozenBlue,
-                        "${state.shelterApps.size}", "Frozen"
+                        "${state.shelterApps.size}", "Frozen",
+                        onClick = onNavigateToFrozen,
                     )
                     StatChip(
                         Modifier.weight(1f), Icons.Filled.PhoneAndroid, WarningAmber,
-                        "${state.systemApps.count { it.isFrozen }}", "Sys frozen"
+                        "${state.shelterApps.count { it.isSystem }}", "Sys frozen",
+                        onClick = onNavigateToFrozen,
                     )
                 }
 
@@ -92,8 +141,12 @@ fun HomeScreen(vm: MainViewModel) {
                 MasterFreezeCard(
                     frozenCount = state.shelterApps.size,
                     totalCount = state.activeApps.size + state.shelterApps.size,
-                    onFreezeAll = { vm.shelterAll() },
-                    onThawAll = { vm.unshelterAll() },
+                    onFreezeAll = { confirmAction = BulkAction.FreezeAll },
+                    onFreezeUserApps = { confirmAction = BulkAction.FreezeUser },
+                    onFreezeSystemApps = { confirmAction = BulkAction.FreezeSystem },
+                    onThawAll = {
+                        if (state.shelterApps.isNotEmpty()) confirmAction = BulkAction.ThawAll
+                    },
                     onRefresh = { vm.refreshAll() }
                 )
 
@@ -111,6 +164,8 @@ fun MasterFreezeCard(
     frozenCount: Int,
     totalCount: Int,
     onFreezeAll: () -> Unit,
+    onFreezeUserApps: () -> Unit,
+    onFreezeSystemApps: () -> Unit,
     onThawAll: () -> Unit,
     onRefresh: () -> Unit
 ) {
@@ -177,6 +232,36 @@ fun MasterFreezeCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // ── Two targeted freeze buttons ───────────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onFreezeSystemApps,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WarningAmber),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, WarningAmber.copy(0.6f))
+                ) {
+                    Icon(Icons.Filled.PhoneAndroid, null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Freeze System", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = onFreezeUserApps,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ShelterBlue),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, ShelterBlue.copy(0.6f))
+                ) {
+                    Icon(Icons.Filled.Apps, null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Freeze My Apps", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+            }
+
+            // ── Combined Freeze All + Thaw All ────────────────────────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -185,6 +270,7 @@ fun MasterFreezeCard(
                     onClick = onFreezeAll,
                     modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(12.dp),
+                    enabled = frozenCount < totalCount,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FrozenBlue,
                         contentColor = Color(0xFF001830)
@@ -198,6 +284,7 @@ fun MasterFreezeCard(
                     onClick = onThawAll,
                     modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(12.dp),
+                    enabled = frozenCount > 0,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveGreen),
                     border = androidx.compose.foundation.BorderStroke(1.5.dp, LiveGreen.copy(0.6f))
                 ) {
@@ -216,12 +303,12 @@ fun MasterFreezeCard(
     }
 }
 
-// ── Device Owner setup card ───────────────────────────────────────────────────
+// ── ADB TCP setup card ────────────────────────────────────────────────────────
 
 @Composable
-fun DeviceOwnerSetupCard() {
+fun AdbSetupCard(onRefresh: () -> Unit) {
     val clipboard = LocalClipboardManager.current
-    val adbCommand = "adb shell dpm set-device-owner com.shelterpro/.admin.ShelterDeviceAdminReceiver"
+    val adbCommand = "adb tcpip 5555"
     var copied by remember { mutableStateOf(false) }
 
     Card(
@@ -235,33 +322,32 @@ fun DeviceOwnerSetupCard() {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.AdminPanelSettings, null,
+                Icon(Icons.Filled.Usb, null,
                     tint = ShelterBlue, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.width(12.dp))
-                Text("One-Time Setup Required", style = MaterialTheme.typography.titleLarge)
+                Column {
+                    Text("Enable ADB over TCP", style = MaterialTheme.typography.titleLarge)
+                    Text("One-time per reboot", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
 
             Text(
-                "ShelterPro freezes apps using Android's Device Owner API — " +
-                "the same mechanism used by enterprise MDM systems. " +
-                "This requires a one-time ADB command (no root needed).",
+                "ShelterPro uses ADB shell to freeze apps in-place on this device. " +
+                "Connect via USB once, run the command below, then tap Refresh.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text("Steps:", fontWeight = FontWeight.SemiBold)
             listOf(
-                "Enable USB debugging on your phone (Settings → Developer options)",
-                "Connect to PC via USB or use wireless ADB",
-                "Run the command below in a terminal",
-                "Open ShelterPro — it will detect Device Owner automatically"
+                "Connect phone to PC via USB",
+                "Open terminal / Command Prompt on PC",
+                "Run the command below in the terminal",
+                "Come back here and tap Refresh"
             ).forEachIndexed { i, step ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        shape = CircleShape,
-                        color = ShelterBlue,
-                        modifier = Modifier.size(22.dp)
-                    ) {
+                    Surface(shape = CircleShape, color = ShelterBlue, modifier = Modifier.size(22.dp)) {
                         Box(contentAlignment = Alignment.Center) {
                             Text("${i + 1}", fontSize = 11.sp, color = Color.White,
                                 fontWeight = FontWeight.Bold)
@@ -272,42 +358,63 @@ fun DeviceOwnerSetupCard() {
                 }
             }
 
-            // ADB command box
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 colors = CardDefaults.cardColors(containerColor = Surface900)
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text("ADB Command",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OnSurfaceVariant)
+                    Text("Terminal command",
+                        style = MaterialTheme.typography.labelSmall, color = OnSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        adbCommand,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = FrozenBlue,
-                        modifier = Modifier.horizontalScroll(rememberScrollState())
-                    )
+                    Text(adbCommand, fontFamily = FontFamily.Monospace,
+                        fontSize = 15.sp, color = FrozenBlue)
                 }
             }
 
-            Button(
-                onClick = {
-                    clipboard.setText(AnnotatedString(adbCommand))
-                    copied = true
-                },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ShelterBlue)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                    null, modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(if (copied) "Copied!" else "Copy Command")
+                Button(
+                    onClick = { clipboard.setText(AnnotatedString(adbCommand)); copied = true },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ShelterBlue)
+                ) {
+                    Icon(if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                        null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (copied) "Copied!" else "Copy")
+                }
+                OutlinedButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Refresh")
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = WarningAmber.copy(0.1f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Info, null, tint = WarningAmber,
+                        modifier = Modifier.size(16.dp))
+                    Text(
+                        "First time: phone shows \"Allow USB debugging?\" — check \"Always allow from this computer\" then tap Allow. Without that checkbox it will ask every time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WarningAmber
+                    )
+                }
             }
         }
     }
@@ -356,16 +463,65 @@ fun HowItWorksCard() {
 
 // ── Shared composables ────────────────────────────────────────────────────────
 
+// ── Bulk-action confirmation types ────────────────────────────────────────────
+
+private sealed class BulkAction(
+    val icon: ImageVector,
+    val color: Color,
+    val title: String,
+    val body: String,
+    val confirm: String,
+    val typedConfirmation: String,
+    val run: (MainViewModel) -> Unit
+) {
+    object FreezeAll : BulkAction(
+        Icons.Filled.AcUnit, FrozenBlue,
+        "Freeze everything?",
+        "Every user app + shelterable system app will be frozen. Your essential apps (Phone, " +
+            "Settings, Gmail, Chrome, Maps, Contacts, Calendar, Calculator, Clock, Recorder) are " +
+            "skipped. Thaw anything from the Frozen tab.",
+        "Freeze All", "FREEZE",
+        { it.shelterAll() }
+    )
+    object FreezeUser : BulkAction(
+        Icons.Filled.Apps, ShelterBlue,
+        "Freeze all user apps?",
+        "Every app you installed yourself will be frozen. Essential daily apps are skipped. " +
+            "Thaw anything from the Frozen tab.",
+        "Freeze User Apps", "FREEZE",
+        { it.shelterAllUserApps() }
+    )
+    object FreezeSystem : BulkAction(
+        Icons.Filled.PhoneAndroid, WarningAmber,
+        "Freeze all system apps?",
+        "Non-essential firmware apps will be frozen. Core OS components and your essentials " +
+            "are always skipped. Thaw anything from the Frozen tab.",
+        "Freeze System", "FREEZE",
+        { it.shelterAllSystemApps() }
+    )
+    object ThawAll : BulkAction(
+        Icons.Filled.WbSunny, LiveGreen,
+        "Thaw everything?",
+        "Every frozen app will be re-enabled and visible in your launcher. " +
+            "You'll need to re-freeze them manually.",
+        "Thaw All", "THAW",
+        { it.unshelterAll() }
+    )
+}
+
 @Composable
 fun StatChip(
     modifier: Modifier,
     icon: ImageVector,
     color: Color,
     value: String,
-    label: String
+    label: String,
+    onClick: (() -> Unit)? = null,
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier.then(
+            if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+        ),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = color.copy(0.12f))
     ) {

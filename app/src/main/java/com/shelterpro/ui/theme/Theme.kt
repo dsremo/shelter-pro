@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -39,8 +40,6 @@ private val LightColorScheme = lightColorScheme(
     surface            = Color(0xFFFFFFFF),
     error              = DangerRed
 )
-
-private val Color get() = androidx.compose.ui.graphics.Color
 
 @Suppress("DEPRECATION")
 @Composable

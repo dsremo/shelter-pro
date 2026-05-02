@@ -1,15 +1,14 @@
-# Keep AIDL-generated stub classes
--keep class com.shelterpro.IShelterService { *; }
--keep class com.shelterpro.IShelterService$** { *; }
--keep class com.shelterpro.IShelterHostService { *; }
--keep class com.shelterpro.IShelterHostService$** { *; }
-
-# Keep Device Admin Receiver
+# Keep Device Admin Receiver — framework instantiates it by name and invokes
+# methods like onReceive() reflectively
 -keep class com.shelterpro.admin.ShelterDeviceAdminReceiver { *; }
 
-# Keep service classes
+# Keep service classes — QS tile + VPN + AutoFreeze are resolved from manifest
 -keep class com.shelterpro.service.** { *; }
+-keep class com.shelterpro.tile.** { *; }
 
-# Kotlin serialization / coroutines
+# Keep the WorkManager Worker — framework instantiates by reflection
+-keep class com.shelterpro.receiver.AdbCheckWorker { *; }
+
+# Kotlin coroutines
 -keepattributes *Annotation*
 -keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }

@@ -18,18 +18,60 @@ import androidx.compose.ui.unit.sp
 import com.shelterpro.model.AppInfo
 import com.shelterpro.ui.theme.*
 import com.shelterpro.viewmodel.MainViewModel
+import com.shelterpro.viewmodel.Phase
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppsScreen(vm: MainViewModel) {
     val state by vm.state.collectAsState()
     var query by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
+    var showFreezeAllConfirm by remember { mutableStateOf(false) }
 
-    val apps = if (showSystem)
-        state.systemApps.filter { it.label.contains(query, ignoreCase = true) }
-    else
-        state.activeApps.filter { it.label.contains(query, ignoreCase = true) }
+    val apps = state.activeApps.filter { it.label.contains(query, ignoreCase = true) }
+    val sysCount  = state.activeApps.count { it.isSystem }
+    val userCount = state.activeApps.count { !it.isSystem }
+
+    if (showFreezeAllConfirm) {
+        var typed by remember { mutableStateOf("") }
+        val match = typed.equals("FREEZE", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { showFreezeAllConfirm = false },
+            icon = { Icon(Icons.Filled.AcUnit, null, tint = FrozenBlue) },
+            title = { Text("Freeze all $userCount active apps?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Every active user app + shelterable system app will be frozen. " +
+                        "Your essential apps (Gmail, Chrome, Phone, Settings, Maps, Contacts, Calendar, " +
+                        "Calculator, Clock, Recorder) are skipped. You can thaw anything from the Frozen tab."
+                    )
+                    Text(
+                        "Type FREEZE to confirm:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = typed,
+                        onValueChange = { typed = it },
+                        singleLine = true,
+                        placeholder = { Text("FREEZE") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showFreezeAllConfirm = false; vm.shelterAll() },
+                    enabled = match,
+                    colors = ButtonDefaults.buttonColors(containerColor = FrozenBlue,
+                        contentColor = androidx.compose.ui.graphics.Color(0xFF001830))
+                ) { Text("Freeze All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFreezeAllConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -37,22 +79,21 @@ fun AppsScreen(vm: MainViewModel) {
             .background(MaterialTheme.colorScheme.background)
     ) {
         TopAppBar(
-            title = {
-                Text(
-                    if (showSystem) "System Apps" else "Active Apps",
-                    fontWeight = FontWeight.Bold
-                )
-            },
+            title = { Text("Active Apps", fontWeight = FontWeight.Bold) },
             actions = {
-                IconButton(onClick = { vm.shelterAll() }) {
-                    Icon(Icons.Filled.AcUnit, "Freeze All", tint = FrozenBlue)
-                }
-                IconButton(onClick = { showSystem = !showSystem }) {
+                IconButton(
+                    onClick = { showFreezeAllConfirm = true },
+                    enabled = state.activeApps.isNotEmpty()
+                ) {
                     Icon(
-                        if (showSystem) Icons.Filled.Person else Icons.Filled.PhoneAndroid,
-                        "Toggle system apps",
-                        tint = if (showSystem) WarningAmber else MaterialTheme.colorScheme.onSurface
+                        Icons.Filled.AcUnit,
+                        "Freeze All",
+                        tint = if (state.activeApps.isNotEmpty()) FrozenBlue
+                               else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                     )
+                }
+                IconButton(onClick = { vm.refreshAll() }) {
+                    Icon(Icons.Filled.Refresh, "Refresh")
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
@@ -66,7 +107,7 @@ fun AppsScreen(vm: MainViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text(if (showSystem) "Search system apps…" else "Search active apps…") },
+            placeholder = { Text("Search ${state.activeApps.size} apps…") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -81,8 +122,8 @@ fun AppsScreen(vm: MainViewModel) {
             )
         )
 
-        // Banner
-        Card(
+        // Stats banner — hidden during initial load so it doesn't flash "0 · 0"
+        if (state.activeApps.isNotEmpty()) Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -96,10 +137,7 @@ fun AppsScreen(vm: MainViewModel) {
             ) {
                 Icon(Icons.Filled.Info, null, tint = FrozenBlue, modifier = Modifier.size(16.dp))
                 Text(
-                    if (showSystem)
-                        "Tap ❄ to freeze system bloatware (YouTube, Gmail, etc.)"
-                    else
-                        "Tap ❄ to freeze any app — it disappears from launcher but data is safe",
+                    "$userCount user app${if (userCount != 1) "s" else ""} · $sysCount system app${if (sysCount != 1) "s" else ""} · tap ❄ to freeze",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -115,19 +153,24 @@ fun AppsScreen(vm: MainViewModel) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.CheckCircle, null,
-                        modifier = Modifier.size(64.dp),
-                        tint = LiveGreen.copy(0.4f))
-                    Text(
-                        "All apps are frozen!",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Text(
-                        "Check the Shelter tab to thaw any app",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (state.phase == Phase.LOADING) {
+                        CircularProgressIndicator(color = ShelterBlue)
+                    } else {
+                        Icon(Icons.Filled.CheckCircle, null,
+                            modifier = Modifier.size(64.dp),
+                            tint = LiveGreen.copy(0.4f))
+                        Text(
+                            if (query.isNotEmpty()) "No apps match \"$query\""
+                            else "All apps are frozen",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        if (query.isEmpty()) Text(
+                            "Check the Shelter tab to thaw any app",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         } else {
@@ -154,13 +197,29 @@ fun LiveAppRow(app: AppInfo, onFreeze: () -> Unit) {
     if (showConfirm) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
-            icon = { Icon(Icons.Filled.AcUnit, null, tint = FrozenBlue) },
+            icon = {
+                Icon(
+                    if (app.isSystem) Icons.Filled.Warning else Icons.Filled.AcUnit,
+                    null,
+                    tint = if (app.isSystem) WarningAmber else FrozenBlue
+                )
+            },
             title = { Text("Freeze \"${app.label}\"?") },
             text = {
-                Text(
-                    "The app will be removed from your launcher and all its processes will stop. " +
-                    "Your data is completely safe — thaw it any time from the Shelter tab to use it again."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (app.isSystem) Text(
+                        "⚠ This is a system app. Freezing the wrong system component " +
+                        "can break phone functionality or require a factory reset. Core OS " +
+                        "packages are protected, but firmware apps vary by device — only " +
+                        "freeze this if you're sure you know what it does.",
+                        color = WarningAmber,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        "The app will be removed from your launcher and all its processes will stop. " +
+                        "Your data is completely safe — thaw it any time from the Frozen tab to use it again."
+                    )
+                }
             },
             confirmButton = {
                 Button(

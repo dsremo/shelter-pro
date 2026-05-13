@@ -1,5 +1,9 @@
 # ShelterPro
 
+[![Kotlin](https://img.shields.io/badge/Kotlin-1.9-7f52ff?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Android API 26+](https://img.shields.io/badge/Android-API%2026%2B-3ddc84?logo=android&logoColor=white)](https://developer.android.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Freeze any installed Android app in-place. No cloning. No work profile. Instant thaw.
 
 Move your actual installed apps into a dead state with zero internet, zero permissions, and zero background activity. When you need one, thaw it in one tap and it picks up exactly where it left off, data intact.
@@ -43,6 +47,19 @@ ShelterPro freezes them in-place. App data stays. Network, camera, microphone, l
 | Launcher icon | Hidden via `setApplicationHidden()` |
 | App data | Fully preserved on disk |
 | Thaw time | Under 1 second |
+
+## How it stacks up against the alternatives
+
+| Approach | Needs root | Loses app data | Background isolation | Where the app data lives |
+|---|---|---|---|---|
+| Uninstall + reinstall later | No | **Yes** | N/A | Cloud backup if you set it up |
+| Work profile (Shelter, Island) | No | No (in profile) | Partial | A separate profile sandbox; clone of the app |
+| App Cloner | No | **Yes (new install)** | No | A repacked APK with new package ID |
+| `pm disable-user` via ADB | No | No | Yes, but no UI | Original install location |
+| `pm hide` via Magisk module | **Yes** | No | Yes | Original install location |
+| **ShelterPro (this)** | No | No | Yes | **Original install location** |
+
+The key win over Shelter/Island: you don't get a cloned copy of the app in a separate profile. The actual app on your launcher is what's frozen and what thaws. No two-copies-of-Instagram confusion, no app-data sync needed.
 
 ## How it works
 
@@ -97,6 +114,24 @@ You should see `Success: Device owner set to package ComponentInfo{...}`. If you
 | Quick Settings tile | `TileService` for freeze/thaw without opening the app |
 | Network isolation | Local VPN service drops all packets from frozen apps |
 | Preserve data | App is hidden, never uninstalled |
+
+## Key design decisions
+
+**Why Device Owner instead of a Work Profile?** Work profile (the model Shelter and Island use) gives a fully sandboxed second user space. That works, but it clones the apps you want to isolate — you end up with two Instagrams on the device, each with its own data. ShelterPro freezes the actual primary-profile install, which means no data sync, no duplicate launcher icons, no parallel-space confusion. The cost is that Device Owner is single-user and irreversible without factory reset; Work Profile can be removed anytime.
+
+**Why a custom local VPN instead of relying on `setPackagesSuspended` to block internet?** `setPackagesSuspended` kills processes, but a fully-killed app can't leak data. The VPN layer covers a small edge case: an OEM-managed system process or job scheduler that wakes a "suspended" app for a brief network call before Android catches it. In practice, on AOSP-based ROMs this is rarely needed; on aggressive OEM ROMs (e.g. Xiaomi) it closes the gap.
+
+**Why force-deny 12 permissions on freeze rather than just trusting the kill?** Defense in depth. A frozen app shouldn't be able to access camera / mic / location even if Android resumes it for an autostart broadcast. Permission state is checked on every API call, independent of process lifecycle.
+
+**Why not Magisk + `pm hide`?** Magisk requires unlocking the bootloader, which on most non-Pixel phones (a) trips RMA, (b) breaks safety-net-protected banking apps, and (c) requires a full data wipe. Device Owner achieves the same end state without root.
+
+## Known limitations
+
+- **OEM ROMs are not all tested.** The critical-system-package whitelist was built against AOSP package names. On Motorola, OnePlus, Xiaomi, and Samsung, some manufacturer system processes (e.g. `com.motorola.systemui`, `com.miui.system`) may not be in the whitelist. Suspending one of them can require a factory reset to recover.
+- **Tested daily-driver:** Motorola Edge 50 Fusion (Android 16). All other devices are theoretically supported but not personally verified.
+- **No multi-user support.** Device Owner is fundamentally single-user. If you create a secondary Android user, ShelterPro will only manage the primary profile's apps.
+- **Boot-time freeze is best-effort.** A freshly-booted device runs a window of system init where suspended apps can briefly be launched by package broadcasts before ShelterPro's foreground service binds. The hide/suspend state is re-applied within a few seconds, but a determined app could fire an autostart in that window.
+- **No iOS counterpart.** iOS does not expose any equivalent of Device Owner to third-party apps; this approach is Android-only.
 
 ## Build
 

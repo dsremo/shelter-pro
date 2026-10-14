@@ -191,6 +191,7 @@ fun ShelterScreen(vm: MainViewModel) {
                         needsAdb = app.needsAdbToThaw,
                         onThaw = { vm.unshelterApp(app.packageName) },
                         onThawAndOpen = { vm.unshelterAndOpen(app.packageName) },
+                        onThawWithTimer = { minutes -> vm.unshelterAppWithTimer(app.packageName, minutes) },
                         onUninstall = if (!app.isSystem) ({ vm.uninstallUserApp(app.packageName) }) else null
                     )
                 }
@@ -206,10 +207,46 @@ fun FrozenAppCard(
     needsAdb: Boolean,
     onThaw: () -> Unit,
     onThawAndOpen: () -> Unit,
+    onThawWithTimer: (Int) -> Unit,
     onUninstall: (() -> Unit)?
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showUninstallConfirm by remember { mutableStateOf(false) }
+    var showDurationPicker by remember { mutableStateOf(false) }
+
+    if (showDurationPicker) {
+        AlertDialog(
+            onDismissRequest = { showDurationPicker = false },
+            title = { Text("Thaw for how long?") },
+            text = {
+                Column {
+                    val options = listOf(
+                        "15 minutes" to 15,
+                        "1 hour" to 60,
+                        "4 hours" to 240,
+                        "8 hours" to 480,
+                        "24 hours" to 1440,
+                        "Forever (manual freeze)" to 0,
+                    )
+                    options.forEach { (label, minutes) ->
+                        TextButton(
+                            onClick = {
+                                showDurationPicker = false
+                                if (minutes == 0) onThaw() else onThawWithTimer(minutes)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(label, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showDurationPicker = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     if (showUninstallConfirm) {
         AlertDialog(
@@ -328,7 +365,7 @@ fun FrozenAppCard(
                     }
                     // "Thaw only" — unfreeze but stay here. For bulk work / exceptions.
                     OutlinedButton(
-                        onClick = onThaw,
+                        onClick = { showDurationPicker = true },
                         shape = RoundedCornerShape(10.dp),
                         enabled = !needsAdb,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -440,7 +477,7 @@ fun FrozenAppCard(
                         }
                         Spacer(Modifier.height(6.dp))
                         OutlinedButton(
-                            onClick = onThaw,
+                            onClick = { showDurationPicker = true },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, LiveGreen),

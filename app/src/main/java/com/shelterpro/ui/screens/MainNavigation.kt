@@ -22,12 +22,12 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     object Home     : Screen("home",     "Home",     Icons.Filled.Home)
     object Shelter  : Screen("shelter",  "Frozen",   Icons.Filled.AcUnit)
     object Apps     : Screen("apps",     "Apps",     Icons.Filled.Apps)
-    object Debloat  : Screen("debloat",  "Clean",    Icons.Filled.CleaningServices)
+    object More     : Screen("more",     "More",     Icons.Filled.GridView)
     object Settings : Screen("settings", "Settings", Icons.Filled.Settings)
 }
 
 private val bottomNavItems = listOf(
-    Screen.Home, Screen.Shelter, Screen.Apps, Screen.Debloat, Screen.Settings
+    Screen.Home, Screen.Shelter, Screen.Apps, Screen.More, Screen.Settings
 )
 
 @Composable
@@ -108,8 +108,56 @@ fun MainNavigation() {
             }
             composable(Screen.Shelter.route)  { ShelterScreen(vm) }
             composable(Screen.Apps.route)     { AppsScreen(vm) }
-            composable(Screen.Debloat.route)  { DebloatScreen(vm) }
+            composable(Screen.More.route)     {
+                MoreScreen(onOpen = { route -> navController.navigate(route) })
+            }
             composable(Screen.Settings.route) { SettingsScreen(vm) }
+            composable("debloat")            { DebloatScreen(vm) }
+            composable("categories")         { CategoriesScreen(vm) { navController.popBackStack() } }
+            composable("usage")              { UsageScreen(vm) { navController.popBackStack() } }
+            composable("schedules")          { SchedulesScreen(vm) { navController.popBackStack() } }
+            composable("presets")            { PresetsScreen(vm) { navController.popBackStack() } }
+            composable("networkPolicy")      { NetworkPolicyScreen(vm) { navController.popBackStack() } }
+            composable("permissions")        { PermissionAuditorScreen(vm) { navController.popBackStack() } }
+            composable("listenerAccess")     {
+                SpecialAccessScreen(
+                    title = "Notification listener access",
+                    onBack = { navController.popBackStack() },
+                    loader = { ctx -> com.shelterpro.util.PermissionAuditor.loadNotificationListenerApps(ctx) },
+                    settingsAction = android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+                )
+            }
+            composable("accessibilityAccess") {
+                SpecialAccessScreen(
+                    title = "Accessibility access",
+                    onBack = { navController.popBackStack() },
+                    loader = { ctx -> com.shelterpro.util.PermissionAuditor.loadAccessibilityApps(ctx) },
+                    settingsAction = android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                )
+            }
+            composable("notifSuppress")      { NotifSuppressScreen(vm) { navController.popBackStack() } }
+            composable("dataUsage")          { DataUsageScreen(vm) { navController.popBackStack() } }
+            composable("suggestions")        { SuggestionsScreen(vm) { navController.popBackStack() } }
+            composable("log")                { ActivityLogScreen(vm) { navController.popBackStack() } }
+            composable("vpnBypass")          { VpnBypassScreen(vm) { navController.popBackStack() } }
+            composable("configIo")           { ConfigIoScreen(vm) { navController.popBackStack() } }
+            composable("appLockOverlay")     { AppLockScreen(vm) { navController.popBackStack() } }
+            composable("hideLauncher")       { HideFromLauncherScreen(vm) { navController.popBackStack() } }
+            composable("runtimePerms")       { RuntimePermissionsScreen(vm) { navController.popBackStack() } }
+            composable("geofence")           { GeofenceScreen(vm) { navController.popBackStack() } }
+            composable("wifiWhitelist")      { WifiWhitelistScreen(vm) { navController.popBackStack() } }
+            composable("dataLimits")         { DataUsageLimitScreen(vm) { navController.popBackStack() } }
+            composable("lockdown")           { LockdownScreen(vm) { navController.popBackStack() } }
+            composable("stealth")            { StealthModeScreen(vm) { navController.popBackStack() } }
+            composable("countdown")          { CountdownFreezeScreen(vm) { navController.popBackStack() } }
+            composable("snooze")             { NotificationSnoozeScreen(vm) { navController.popBackStack() } }
+            composable("freezeFirstLaunch")  { FreezeOnFirstLaunchScreen(vm) { navController.popBackStack() } }
+            composable("sleepMode")          { SleepModeScreen(vm) { navController.popBackStack() } }
+            composable("focusSession")       { FocusSessionScreen(vm) { navController.popBackStack() } }
+            composable("bedtime")            { BedtimeIntegrationScreen(vm) { navController.popBackStack() } }
+            composable("privacyReport")      { PrivacyReportScreen(vm) { navController.popBackStack() } }
+            composable("startupGateway")     { StartupGatewayScreen(vm) { navController.popBackStack() } }
+            composable("autoClearCache")     { AutoClearCacheScreen(vm) { navController.popBackStack() } }
         }
     }
 }

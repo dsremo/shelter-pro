@@ -11,8 +11,17 @@ android {
         applicationId = "com.shelterpro"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 12
+        versionName = "2.4.6"
+    }
+
+    signingConfigs {
+        create("dsremoRelease") {
+            storeFile = file("${System.getenv("HOME")}/.dsremo/dsremo-release.keystore")
+            storePassword = System.getenv("DSREMO_KEYSTORE_PASS") ?: "***REMOVED***"
+            keyAlias = "dsremo-release"
+            keyPassword = System.getenv("DSREMO_KEYSTORE_PASS") ?: "***REMOVED***"
+        }
     }
 
     buildTypes {
@@ -23,6 +32,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("dsremoRelease")
         }
         debug {
             isDebuggable = true
@@ -70,6 +80,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    implementation(files("libs/dsremo-sso-0.1.0.aar"))
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }

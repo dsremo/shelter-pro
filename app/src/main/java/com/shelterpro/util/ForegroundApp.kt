@@ -1,8 +1,10 @@
 package com.shelterpro.util
 
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.Build
 import android.os.Process
 
 /**
@@ -20,11 +22,20 @@ object ForegroundApp {
     fun hasUsageAccess(ctx: Context): Boolean = runCatching {
         val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
             ?: return@runCatching false
-        val mode = appOps.unsafeCheckOpNoThrow(
-            AppOpsManager.OPSTR_GET_USAGE_STATS,
-            Process.myUid(),
-            ctx.packageName
-        )
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                ctx.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                ctx.packageName
+            )
+        }
         mode == AppOpsManager.MODE_ALLOWED
     }.getOrElse { false }
 
@@ -37,14 +48,21 @@ object ForegroundApp {
         val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@runCatching null
         val now = System.currentTimeMillis()
-        val stats = usm.queryUsageStats(
-            UsageStatsManager.INTERVAL_BEST,
-            now - lookbackMs,
-            now
-        ) ?: return@runCatching null
-        stats.asSequence()
-            .filter { it.lastTimeUsed > 0 }
-            .maxByOrNull { it.lastTimeUsed }
-            ?.packageName
+        val events = usm.queryEvents(now - lookbackMs, now)
+        val event = UsageEvents.Event()
+        var latestPkg: String? = null
+        var latestTs = 0L
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val eventType = event.eventType
+            val isForegroundMove = eventType == UsageEvents.Event.MOVE_TO_FOREGROUND ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    eventType == UsageEvents.Event.ACTIVITY_RESUMED)
+            if (isForegroundMove && event.timeStamp >= latestTs) {
+                latestTs = event.timeStamp
+                latestPkg = event.packageName
+            }
+        }
+        latestPkg
     }.getOrNull()
 }

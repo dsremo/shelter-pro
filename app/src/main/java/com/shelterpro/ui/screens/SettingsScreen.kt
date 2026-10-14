@@ -44,6 +44,9 @@ fun SettingsScreen(vm: MainViewModel) {
     val freezeDelaySec by vm.prefs.autoFreezeDelaySec.collectAsState(initial = 30)
     val exemptCurrent by vm.prefs.exemptCurrentAppOnLock.collectAsState(initial = true)
     val appLockEnabled by vm.prefs.appLockEnabled.collectAsState(initial = false)
+    val protectRecommended by vm.prefs.protectRecommendedApps.collectAsState(initial = false)
+    val torEnabled by vm.prefs.torRoutingEnabled.collectAsState(initial = false)
+    val showSystemApps by vm.prefs.showSystemAppsInList.collectAsState(initial = false)
     var showExceptionPicker by remember { mutableStateOf(false) }
     var showDelayPicker by remember { mutableStateOf(false) }
 
@@ -89,13 +92,25 @@ fun SettingsScreen(vm: MainViewModel) {
             )
         )
 
+        var settingsSearch by remember { mutableStateOf("") }
+        OutlinedTextField(
+            value = settingsSearch,
+            onValueChange = { settingsSearch = it },
+            placeholder = { Text("Search settings…") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+
+        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsSearchQuery provides settingsSearch) {
+
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
 
             // ── Auto-behaviour ────────────────────────────────────────────────
-            SettingsSection(title = "Automation", icon = Icons.Filled.AutoMode) {
+            SettingsSection(title = "Automation", icon = Icons.Filled.AutoMode, keywords = listOf("auto-freeze", "screen lock", "thaw", "exceptions", "delay")) {
                 SettingRow(
                     icon = Icons.Filled.ScreenLockPortrait,
                     title = "Auto-freeze on screen lock",
@@ -135,6 +150,25 @@ fun SettingsScreen(vm: MainViewModel) {
                     checked = exemptCurrent,
                     onChecked = { vm.setExemptCurrentAppOnLock(it) },
                 )
+                SettingRow(
+                    icon = Icons.Filled.Star,
+                    title = "Auto-protect recommended apps",
+                    subtitle = "TTS engines, screen readers, and reader apps (starred in the " +
+                        "exceptions list) stay active when the screen locks — handy when " +
+                        "you're listening to a book via Text-to-Speech.",
+                    checked = protectRecommended,
+                    onChecked = { vm.setProtectRecommendedApps(it) }
+                )
+                SettingRow(
+                    icon = Icons.Filled.Apps,
+                    title = "Show system apps in list",
+                    subtitle = "Off by default — the Apps list only shows apps you installed " +
+                        "yourself. Turn on to also include safe-to-freeze system apps " +
+                        "(Motorola UX add-ons, carrier overlays, etc). Apps that brick the " +
+                        "device when frozen are never shown regardless of this toggle.",
+                    checked = showSystemApps,
+                    onChecked = { vm.setShowSystemAppsInList(it) }
+                )
             }
 
             // ── Privacy ───────────────────────────────────────────────────────
@@ -170,6 +204,11 @@ fun SettingsScreen(vm: MainViewModel) {
                             vm.setBlockInternet(false)
                         }
                     }
+                )
+                TorRoutingRow(
+                    context = context,
+                    checked = torEnabled,
+                    onChecked = { vm.setTorRoutingEnabled(it) },
                 )
             }
 
@@ -213,7 +252,7 @@ fun SettingsScreen(vm: MainViewModel) {
             }
 
             // ── Uninstall / Exit ──────────────────────────────────────────────
-            SettingsSection(title = "Uninstall ShelterPro", icon = Icons.Filled.Lock) {
+            SettingsSection(title = "Uninstall ShelterPro", icon = Icons.Filled.Lock, keywords = listOf("dsremo", "cloud", "backup", "restore", "sign in", "uninstall")) {
                 var allowUninstall by remember {
                     mutableStateOf(vm.shelterManager.isSelfUninstallable)
                 }
@@ -245,6 +284,47 @@ fun SettingsScreen(vm: MainViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
+
+                // ── dsremo cloud backup ──────────────────────────────────────
+                val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+                var signinLabel by remember { mutableStateOf("Sign in with dsremo") }
+                LaunchedEffect(Unit) {
+                    val ctx = activity ?: return@LaunchedEffect
+                    signinLabel = com.shelterpro.dsremo.DsremoCloudCommon.signedInSummary(ctx)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                Text(
+                    "dsremo cloud",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Back up your auto-freeze schedules + ShelterPro settings to dsremo so they restore after reinstall.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { activity?.let { com.shelterpro.dsremo.DsremoCloudCommon.signInClicked(it) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text(signinLabel) }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { activity?.let { com.shelterpro.dsremo.DsremoCloudCommon.backupClicked(it) } },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("Backup") }
+                    OutlinedButton(
+                        onClick = { activity?.let { com.shelterpro.dsremo.DsremoCloudCommon.restoreClicked(it) } },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("Restore") }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // ── In-app Uninstall button — fires the OS uninstall dialog ───
                 var showUninstallConfirm by remember { mutableStateOf(false) }
@@ -291,24 +371,6 @@ fun SettingsScreen(vm: MainViewModel) {
                                 onClick = {
                                     showUninstallConfirm = false
                                     vm.prepareSelfUninstall()
-                                    val pkg = context.packageName
-                                    @Suppress("DEPRECATION")
-                                    val intent = android.content.Intent(
-                                        android.content.Intent.ACTION_UNINSTALL_PACKAGE,
-                                        android.net.Uri.parse("package:$pkg")
-                                    ).apply {
-                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        putExtra(android.content.Intent.EXTRA_RETURN_RESULT, false)
-                                    }
-                                    runCatching { context.startActivity(intent) }
-                                        .onFailure {
-                                            // Fallback: app details screen where user can hit Uninstall
-                                            val details = android.content.Intent(
-                                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                android.net.Uri.parse("package:$pkg")
-                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            runCatching { context.startActivity(details) }
-                                        }
                                 }
                             ) { Text("Continue", color = WarningAmber, fontWeight = FontWeight.Bold) }
                         },
@@ -316,6 +378,68 @@ fun SettingsScreen(vm: MainViewModel) {
                             TextButton(onClick = { showUninstallConfirm = false }) { Text("Cancel") }
                         },
                     )
+                }
+
+                val uninstallPrepareState by vm.uninstallPrepareState.collectAsState()
+                when (val prepareState = uninstallPrepareState) {
+                    is MainViewModel.UninstallPrepareState.Thawing -> {
+                        AlertDialog(
+                            onDismissRequest = {},
+                            title = { Text("Thawing apps before uninstall") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("Thawing ${prepareState.attempted} frozen apps so they're usable after ShelterPro is removed. This can take up to a minute.")
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                            },
+                            confirmButton = {},
+                        )
+                    }
+                    is MainViewModel.UninstallPrepareState.Ready -> {
+                        LaunchedEffect(prepareState) {
+                            val pkg = context.packageName
+                            @Suppress("DEPRECATION")
+                            val uninstallIntent = android.content.Intent(
+                                android.content.Intent.ACTION_UNINSTALL_PACKAGE,
+                                android.net.Uri.parse("package:$pkg")
+                            ).apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                putExtra(android.content.Intent.EXTRA_RETURN_RESULT, false)
+                            }
+                            runCatching { context.startActivity(uninstallIntent) }
+                                .onFailure {
+                                    val details = android.content.Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.parse("package:$pkg")
+                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    runCatching { context.startActivity(details) }
+                                }
+                            vm.resetUninstallPrepareState()
+                        }
+                        if (!prepareState.ok || prepareState.remaining > 0) {
+                            AlertDialog(
+                                onDismissRequest = { vm.resetUninstallPrepareState() },
+                                title = { Text("Some apps still frozen") },
+                                text = {
+                                    Text("${prepareState.remaining} of ${prepareState.attempted} apps did not thaw in time. They may stay frozen after uninstall and need ADB to recover.")
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { vm.resetUninstallPrepareState() }) { Text("OK") }
+                                },
+                            )
+                        }
+                    }
+                    is MainViewModel.UninstallPrepareState.Error -> {
+                        AlertDialog(
+                            onDismissRequest = { vm.resetUninstallPrepareState() },
+                            title = { Text("Prepare uninstall failed") },
+                            text = { Text(prepareState.message) },
+                            confirmButton = {
+                                TextButton(onClick = { vm.resetUninstallPrepareState() }) { Text("OK") }
+                            },
+                        )
+                    }
+                    MainViewModel.UninstallPrepareState.Idle -> Unit
                 }
 
                 Spacer(Modifier.height(16.dp))
@@ -380,9 +504,124 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
             }
 
+            // ── Device Owner Setup ────────────────────────────────────────────
+            SettingsSection(title = "Device Owner", icon = Icons.Filled.AdminPanelSettings, keywords = listOf("device owner", "dpm", "adb", "provision", "freeze")) {
+                val isOwner = vm.isDeviceOwner
+                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        if (isOwner) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                        null,
+                        tint = if (isOwner) androidx.compose.ui.graphics.Color(0xFF2E7D32) else androidx.compose.ui.graphics.Color(0xFFE65100),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            if (isOwner) "Device Owner: ACTIVE" else "Device Owner: NOT SET",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (isOwner) "All freeze/thaw works in-app." else "Some freeze/thaw operations need ADB until this is set.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (!isOwner) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "To make ShelterPro the Device Owner you need ADB once. After that, no ADB ever again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val dpmCmd = "adb shell dpm set-device-owner com.shelterpro/.admin.ShelterDeviceAdminReceiver"
+                    Card(
+                        shape = RoundedCornerShape(8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(dpmCmd, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("dpm-command", dpmCmd))
+                                }) { Text("Copy command") }
+                                TextButton(onClick = {
+                                    val intent = android.content.Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS)
+                                    runCatching { context.startActivity(intent) }
+                                }) { Text("Open About phone") }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Steps:\n1. Sign out of all Google accounts.\n2. Remove other admin apps.\n3. Enable USB debugging (Developer options).\n4. Run the command above from your laptop.\nIf the device has any user account, the command fails — that's an Android restriction.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // ── Quick bulk actions ────────────────────────────────────────────
+            SettingsSection(title = "Quick bulk actions", icon = Icons.Filled.FlashOn, keywords = listOf("freeze", "thaw", "bloat", "chrome", "maps", "unfreeze")) {
+                Text(
+                    "One-tap freeze/thaw shortcuts. All confirm before running.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                var confirmBloat by remember { mutableStateOf(false) }
+                var confirmThawAll by remember { mutableStateOf(false) }
+                ListItem(
+                    headlineContent = { Text("Freeze recommended bloat") },
+                    supportingContent = { Text("Chrome, Maps, Google Search, YouTube, Drive, Photos, Duo. Skips any not installed.", style = MaterialTheme.typography.bodySmall) },
+                    leadingContent = { Icon(Icons.Filled.AcUnit, null, tint = ShelterBlue) },
+                    modifier = Modifier.clickable { confirmBloat = true }
+                )
+                ListItem(
+                    headlineContent = { Text("Unfreeze ALL sheltered apps") },
+                    supportingContent = { Text("Thaws every sheltered app on the device. Use this if you accidentally over-froze.", style = MaterialTheme.typography.bodySmall) },
+                    leadingContent = { Icon(Icons.Filled.WbSunny, null, tint = androidx.compose.ui.graphics.Color(0xFFE65100)) },
+                    modifier = Modifier.clickable { confirmThawAll = true }
+                )
+                if (confirmBloat) {
+                    AlertDialog(
+                        onDismissRequest = { confirmBloat = false },
+                        title = { Text("Freeze recommended bloat?") },
+                        text = { Text("Chrome, Maps, Google Search, YouTube, YT Music, Drive, Photos, Duo, Activity History will be sheltered (only installed ones).") },
+                        confirmButton = { TextButton(onClick = { vm.shelterRecommendedBloat(); confirmBloat = false }) { Text("Freeze") } },
+                        dismissButton = { TextButton(onClick = { confirmBloat = false }) { Text("Cancel") } }
+                    )
+                }
+                if (confirmThawAll) {
+                    AlertDialog(
+                        onDismissRequest = { confirmThawAll = false },
+                        title = { Text("Unfreeze EVERY app?") },
+                        text = { Text("This thaws every currently-sheltered app. Long-running.") },
+                        confirmButton = { TextButton(onClick = { vm.unshelterAll(); confirmThawAll = false }) { Text("Unfreeze all") } },
+                        dismissButton = { TextButton(onClick = { confirmThawAll = false }) { Text("Cancel") } }
+                    )
+                }
+            }
+
+            // ── What still needs ADB ──────────────────────────────────────────
+            SettingsSection(title = "What still needs ADB", icon = Icons.Filled.Terminal, keywords = listOf("adb", "limitations", "device owner")) {
+                Text(
+                    "ShelterPro tries to do everything in-app, but Android reserves a few operations to ADB for security. Once you set Device Owner (above), most of these go away.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                AdbNeedRow("Setting Device Owner", "Android only allows DPM ownership transfer via ADB or NFC provisioning on a fresh device. One-time setup.")
+                AdbNeedRow("Hard-disable system apps without Device Owner", "Requires `pm disable-user`. With Device Owner, the app uses setApplicationHidden() instead — same effect, no ADB.")
+                AdbNeedRow("Uninstall pre-installed system apps", "Some OEM apps return ENOTSUP for hide/disable; only `pm uninstall --user 0` removes them. ShelterPro never does this for you — too risky.")
+                AdbNeedRow("Tor routing on Android 13+", "Requires WireGuard tunnel setup that needs system VPN slot. App tries the system VPN slot but Orbot's network policy can block it.")
+            }
+
             // ── About ─────────────────────────────────────────────────────────
             SettingsSection(title = "About", icon = Icons.Filled.Info) {
-                AboutRow("Version", "1.0.0")
+                AboutRow("Version", "2.4.0")
                 AboutRow("Isolation method", "Device Owner API (no root, no clone)")
                 AboutRow("Compatible Android", "8.0 (API 26) and above")
                 AboutRow("Data collection", "Zero — all operations are local")
@@ -390,17 +629,34 @@ fun SettingsScreen(vm: MainViewModel) {
 
             Spacer(Modifier.height(80.dp))
         }
+        }
     }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+val LocalSettingsSearchQuery = androidx.compose.runtime.compositionLocalOf { "" }
+
+@Composable
+fun AdbNeedRow(title: String, explanation: String) {
+    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 fun SettingsSection(
     title: String,
     icon: ImageVector,
+    keywords: List<String> = emptyList(),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val q = LocalSettingsSearchQuery.current.trim().lowercase()
+    if (q.isNotEmpty()) {
+        val haystacks = listOf(title.lowercase()) + keywords.map { it.lowercase() }
+        if (haystacks.none { it.contains(q) }) return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -533,7 +789,10 @@ fun AutoFreezeExceptionsDialog(
             Column {
                 Text("Auto-freeze exceptions", fontWeight = FontWeight.Bold)
                 Text(
-                    "These apps stay active when the screen locks — everything else is frozen.",
+                    "These apps stay active when the screen locks — everything else is frozen. " +
+                    "Apps marked ★ are recommended (TTS engines, readers); turn on \"Auto-protect " +
+                    "recommended apps\" in Settings to keep all starred apps active automatically " +
+                    "without picking them one by one.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -565,6 +824,8 @@ fun AutoFreezeExceptionsDialog(
                     LazyColumn(Modifier.weight(1f)) {
                         items(filtered, key = { it.packageName }) { app ->
                             val isOn = app.packageName in selected
+                            val isRecommended = com.shelterpro.admin.ShelterManager
+                                .isRecommendedException(app.packageName)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -582,7 +843,23 @@ fun AutoFreezeExceptionsDialog(
                                     colors = CheckboxDefaults.colors(checkedColor = ShelterBlue),
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    Text(app.label, style = MaterialTheme.typography.bodyMedium)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            app.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        if (isRecommended) {
+                                            Icon(
+                                                Icons.Filled.Star,
+                                                contentDescription = "Recommended",
+                                                tint = WarningAmber,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
                                     Text(
                                         app.packageName,
                                         style = MaterialTheme.typography.bodySmall,
@@ -683,7 +960,9 @@ private fun ExemptCurrentAppRow(
     }
     val subtitle = if (!hasUsage)
         "Keep the app you were just using alive through the lock. " +
-        "Tap to grant Usage Access (required)."
+        "Tap to grant Usage Access (required). Until granted, auto-freeze " +
+        "skips ALL user apps as a safety net so unlocking lands you back in " +
+        "your app instead of home."
     else
         "Keep the app you were just using alive through the lock. " +
         "One-time exemption — non-persistent."
@@ -705,6 +984,112 @@ private fun ExemptCurrentAppRow(
             }
             onChecked(wantOn)
         }
+    )
+}
+
+@Composable
+private fun TorRoutingRow(
+    context: android.content.Context,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+) {
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var orbotInstalled by remember {
+        mutableStateOf(com.shelterpro.util.TorRouting.isInstalled(context))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                orbotInstalled = com.shelterpro.util.TorRouting.isInstalled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val subtitle = when {
+        !orbotInstalled ->
+            "Route every device request through the Tor network via Orbot. " +
+            "Orbot is NOT installed — tap to install it (F-Droid)."
+        checked ->
+            "Toggle is ON. Orbot is installed; tap Launch to start its VPN mode " +
+            "if you haven't already. While Orbot's VPN is active, every app on the " +
+            "phone (including this one) routes through Tor."
+        else ->
+            "Route every device request through the Tor network via Orbot. " +
+            "Orbot installed. Toggle ON, then Launch Orbot and enable its VPN mode."
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            Icons.Filled.VpnLock,
+            null,
+            tint = ShelterBlue,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Route all traffic through Tor", style = MaterialTheme.typography.titleMedium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked && orbotInstalled,
+            onCheckedChange = { wantOn ->
+                if (wantOn && !orbotInstalled) {
+                    com.shelterpro.util.TorRouting.openInstallPage(context)
+                    return@Switch
+                }
+                onChecked(wantOn)
+            },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ShelterBlue,
+                checkedTrackColor = ShelterBlue.copy(0.3f)
+            )
+        )
+    }
+    if (orbotInstalled) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 32.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { com.shelterpro.util.TorRouting.openOrLaunchOrbot(context) },
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Launch Orbot")
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 32.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { com.shelterpro.util.TorRouting.openInstallPage(context) },
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Icon(Icons.Filled.Download, null, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Install Orbot")
+            }
+        }
+    }
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outline.copy(0.2f),
+        modifier = Modifier.padding(vertical = 2.dp)
     )
 }
 

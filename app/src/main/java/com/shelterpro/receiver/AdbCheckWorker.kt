@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.shelterpro.MainActivity
@@ -16,9 +17,16 @@ class AdbCheckWorker(private val ctx: Context, params: WorkerParameters) : Worke
 
     override fun doWork(): Result {
         val manager = ShelterManager(ctx)
-        if (manager.isDeviceOwner) return Result.success()
+        if (manager.isDeviceOwner) {
+            runCatching { WorkManager.getInstance(ctx).cancelUniqueWork("adb-check-periodic") }
+            return Result.success()
+        }
         val portOpen = runCatching { AdbClient(ctx).isPortOpen }.getOrElse { false }
-        if (!portOpen) showSetupNotification()
+        if (portOpen) {
+            runCatching { WorkManager.getInstance(ctx).cancelUniqueWork("adb-check-periodic") }
+            return Result.success()
+        }
+        showSetupNotification()
         return Result.success()
     }
 

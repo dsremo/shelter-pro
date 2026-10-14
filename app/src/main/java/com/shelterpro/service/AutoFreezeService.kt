@@ -19,9 +19,11 @@ import com.shelterpro.model.ShelterPrefs
 import com.shelterpro.util.ForegroundApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Foreground service driving auto-freeze / auto-thaw.
@@ -45,6 +47,11 @@ class AutoFreezeService : LifecycleService() {
     /** Pending delayed-freeze job, cancelled if the screen wakes in time. */
     @Volatile private var pendingFreezeJob: Job? = null
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
     private val screenLockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (context == null) return
@@ -61,22 +68,29 @@ class AutoFreezeService : LifecycleService() {
                 }
                 pendingFreezeJob = null
 
-                // Then: thaw any apps the previous freeze set aside for us.
+                val pendingResult = goAsync()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val prefs = ShelterPrefs(context)
-                    val thaw = runCatching { prefs.thawOnScreenOn.first() }
-                        .getOrElse { false }
-                    if (!thaw) return@launch
-                    val toThaw = runCatching { prefs.lastAutoFrozenSet.first() }
-                        .getOrElse { emptySet() }
-                    if (toThaw.isEmpty()) {
-                        Log.i(TAG, "Screen on — no auto-frozen apps to thaw")
-                        return@launch
+                    try {
+                        val thaw = runCatching { prefs.thawOnScreenOn.first() }
+                            .getOrElse { false }
+                        if (!thaw) return@launch
+                        val toThaw = runCatching { prefs.lastAutoFrozenSet.first() }
+                            .getOrElse { emptySet() }
+                        if (toThaw.isEmpty()) {
+                            Log.i(TAG, "Screen on — no auto-frozen apps to thaw")
+                            return@launch
+                        }
+                        Log.i(TAG, "Screen on — thawing ${toThaw.size} auto-frozen apps")
+                        runCatching { shelterManager.unshelterBatch(toThaw) }
+                            .onFailure { error -> Log.e(TAG, "Batch unshelter failed: $error") }
+                    } finally {
+                        withContext(NonCancellable) {
+                            runCatching { prefs.setLastAutoFrozenSet(emptySet()) }
+                                .onFailure { error -> Log.e(TAG, "Failed to clear lastAutoFrozenSet: $error") }
+                            runCatching { pendingResult.finish() }
+                        }
                     }
-                    Log.i(TAG, "Screen on — thawing ${toThaw.size} auto-frozen apps")
-                    runCatching { shelterManager.unshelterBatch(toThaw) }
-                        .onFailure { Log.e(TAG, "Batch unshelter failed: $it") }
-                    runCatching { prefs.setLastAutoFrozenSet(emptySet()) }
                 }
                 return
             }
@@ -99,15 +113,28 @@ class AutoFreezeService : LifecycleService() {
                     }
                     // Capture the foreground app BEFORE we sleep — the OS may
                     // have moved on by the time the delay elapses.
-                    val exemptForegroundPkg = run {
-                        val useExempt = runCatching { prefs.exemptCurrentAppOnLock.first() }
-                            .getOrElse { true }
-                        if (!useExempt) null
-                        else runCatching { ForegroundApp.lastForegroundPackage(context) }
+                    val useExempt = runCatching { prefs.exemptCurrentAppOnLock.first() }
+                        .getOrElse { true }
+                    val hasUsageAccess = ForegroundApp.hasUsageAccess(context)
+                    val exemptForegroundPkg: String? = when {
+                        !useExempt -> null
+                        !hasUsageAccess -> null
+                        else -> runCatching { ForegroundApp.lastForegroundPackage(context) }
                             .getOrNull()
                     }
                     if (exemptForegroundPkg != null) {
                         Log.i(TAG, "Foreground app at lock: $exemptForegroundPkg — will exempt")
+                    }
+                    // Fail-safe: if the user opted into "exempt current app" but
+                    // hasn't granted USAGE_STATS, we cannot detect what app they
+                    // were using. Freezing user apps anyway would wipe them off
+                    // the recents stack — unlocking would dump the user on home
+                    // instead of back into their app. Skip the user-app side of
+                    // auto-freeze in that case; still freeze system bloatware.
+                    val skipUserApps = useExempt && !hasUsageAccess
+                    if (skipUserApps) {
+                        Log.w(TAG, "exempt-current-app ON but USAGE_STATS not granted — " +
+                            "skipping user-app freeze (system apps still freeze)")
                     }
 
                     val delaySec = runCatching { prefs.autoFreezeDelaySec.first() }
@@ -126,14 +153,18 @@ class AutoFreezeService : LifecycleService() {
                         return@launch
                     }
 
-                    doFreeze(context, exemptForegroundPkg)
+                    doFreeze(context, exemptForegroundPkg, skipUserApps)
                 }
             }
         }
     }
 
     /** Runs the actual freeze. Safe to cancel at any coroutine suspension point. */
-    private suspend fun doFreeze(context: Context, exemptForegroundPkg: String?) {
+    private suspend fun doFreeze(
+        context: Context,
+        exemptForegroundPkg: String?,
+        skipUserApps: Boolean,
+    ) {
         val prefs = ShelterPrefs(context)
         val perms = buildList {
             if (prefs.blockCamera.first())
@@ -151,9 +182,23 @@ class AutoFreezeService : LifecycleService() {
         }
         val persistentExceptions = runCatching { prefs.autoFreezeExceptions.first() }
             .getOrElse { emptySet() }
-        val thisRunExceptions = persistentExceptions + listOfNotNull(exemptForegroundPkg)
+        val protectRecommended = runCatching { prefs.protectRecommendedApps.first() }
+            .getOrElse { false }
+        val recommendedInstalled: Set<String> = if (protectRecommended) {
+            runCatching {
+                val pm = context.packageManager
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(android.content.pm.PackageManager.MATCH_ALL)
+                    .map { it.packageName }
+                    .filter { com.shelterpro.admin.ShelterManager.isRecommendedException(it) }
+                    .toSet()
+            }.getOrElse { emptySet() }
+        } else emptySet()
+        val thisRunExceptions =
+            persistentExceptions + recommendedInstalled + listOfNotNull(exemptForegroundPkg)
 
         Log.i(TAG, "Sheltering all (persistent=${persistentExceptions.size}, " +
+            "recommended=${recommendedInstalled.size}, " +
             "foreground-exempt=${if (exemptForegroundPkg != null) 1 else 0})")
 
         val thawEnabled = runCatching { prefs.thawOnScreenOn.first() }
@@ -163,7 +208,10 @@ class AutoFreezeService : LifecycleService() {
                 .getOrElse { emptySet() }
         else emptySet()
 
-        runCatching { shelterManager.shelterAll(perms, thisRunExceptions) }
+        runCatching {
+            if (skipUserApps) shelterManager.shelterAllSystemApps(perms, thisRunExceptions)
+            else shelterManager.shelterAll(perms, thisRunExceptions)
+        }
 
         if (thawEnabled) {
             val after = runCatching { shelterManager.getShelteredApps().toSet() }
@@ -176,6 +224,11 @@ class AutoFreezeService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        if (ShelterManager.shutdownInProgress) {
+            Log.w(TAG, "AutoFreezeService.onCreate: shutdown in progress — refusing to start")
+            stopSelf()
+            return
+        }
         startForeground(NOTIF_ID, buildNotification())
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -218,13 +271,20 @@ class AutoFreezeService : LifecycleService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, ShelterApplication.CHANNEL_AUTOFREEZE)
+        val builder = NotificationCompat.Builder(this, ShelterApplication.CHANNEL_AUTOFREEZE)
             .setSmallIcon(R.drawable.ic_shelter_tile)
             .setContentTitle(getString(R.string.notification_autofreeze_title))
-            .setContentText(getString(R.string.notification_autofreeze_text))
             .setContentIntent(tap)
             .setOngoing(true)
-            .build()
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setShowWhen(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.foregroundServiceBehavior = NotificationCompat.FOREGROUND_SERVICE_DEFERRED
+        }
+        return builder.build()
     }
 
     companion object {

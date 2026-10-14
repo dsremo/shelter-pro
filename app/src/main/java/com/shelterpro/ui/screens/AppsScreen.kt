@@ -277,6 +277,7 @@ fun LiveAppRow(app: AppInfo, onFreeze: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    DsremoFreezeCountdownBadge(packageName = app.packageName)
                     if (app.isSystem) {
                         Surface(
                             shape = RoundedCornerShape(4.dp),

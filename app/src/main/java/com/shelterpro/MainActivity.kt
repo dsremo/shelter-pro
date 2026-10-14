@@ -1,7 +1,9 @@
 package com.shelterpro
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -24,6 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.shelterpro.model.ShelterPrefs
+import com.shelterpro.service.NetworkVpnService
 import com.shelterpro.ui.screens.MainNavigation
 import com.shelterpro.ui.theme.ShelterProTheme
 import kotlinx.coroutines.flow.first
@@ -40,10 +43,23 @@ class MainActivity : FragmentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* result is best-effort — nothing to do with it */ }
 
+    private val vpnConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            NetworkVpnService.start(this)
+        } else {
+            lifecycleScope.launch {
+                ShelterPrefs(this@MainActivity).setBlockInternet(false)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         maybeRequestNotificationPermission()
+        handleVpnConsentRequest(intent)
         setContent {
             ShelterProTheme {
                 var unlocked by remember { mutableStateOf(false) }
@@ -97,6 +113,30 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(newIntent: Intent) {
+        super.onNewIntent(newIntent)
+        setIntent(newIntent)
+        handleVpnConsentRequest(newIntent)
+    }
+
+    private fun handleVpnConsentRequest(triggerIntent: Intent?) {
+        if (triggerIntent?.getBooleanExtra(EXTRA_REQUEST_VPN_CONSENT, false) != true) return
+        triggerIntent.removeExtra(EXTRA_REQUEST_VPN_CONSENT)
+        val consentIntent = VpnService.prepare(this) ?: run {
+            NetworkVpnService.start(this)
+            return
+        }
+        runCatching { vpnConsentLauncher.launch(consentIntent) }
+    }
+
+    fun requestVpnConsentInteractively() {
+        val consentIntent = VpnService.prepare(this) ?: run {
+            NetworkVpnService.start(this)
+            return
+        }
+        runCatching { vpnConsentLauncher.launch(consentIntent) }
+    }
+
     private fun maybeRequestNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val granted = ContextCompat.checkSelfPermission(
@@ -138,6 +178,10 @@ class MainActivity : FragmentActivity() {
             }
         )
         prompt.authenticate(promptInfo)
+    }
+
+    companion object {
+        const val EXTRA_REQUEST_VPN_CONSENT = "com.shelterpro.extra.REQUEST_VPN_CONSENT"
     }
 }
 

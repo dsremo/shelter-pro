@@ -9,6 +9,11 @@ import android.os.Build
 import android.util.Log
 import com.shelterpro.adb.AdbClient
 import com.shelterpro.model.DebloatStatus
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * Core shelter operations.
@@ -67,10 +72,40 @@ class ShelterManager(private val context: Context) {
      * the OS clears DO as part of removing the package, which triggers
      * ShelterDeviceAdminReceiver.onDisabled → thaws all frozen apps.
      */
-    fun prepareSelfUninstall() {
+    fun prepareSelfUninstall(timeoutMs: Long = 60_000L): PrepareUninstallResult {
         runCatching { setSelfUninstallable(true) }
             .onFailure { Log.e(TAG, "prepareSelfUninstall: setSelfUninstallable failed: $it") }
+        val frozen = runCatching { getShelteredApps() }.getOrElse {
+            Log.e(TAG, "prepareSelfUninstall: getShelteredApps failed: $it")
+            emptyList()
+        }
+        if (frozen.isEmpty()) return PrepareUninstallResult(0, 0, true)
+        Log.i(TAG, "prepareSelfUninstall: synchronously thawing ${frozen.size} apps before uninstall (timeout ${timeoutMs}ms)")
+        return kotlinx.coroutines.runBlocking {
+            val completedInTime = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { unshelterBatch(frozen) }
+                        .onFailure { Log.e(TAG, "prepareSelfUninstall: unshelterBatch failed: $it") }
+                }
+                true
+            } != null
+            val stillFrozen = runCatching { getShelteredApps() }.getOrElse { emptyList() }
+            val thawedCount = (frozen.size - stillFrozen.size).coerceAtLeast(0)
+            PrepareUninstallResult(
+                attempted = frozen.size,
+                remaining = stillFrozen.size,
+                completedWithinTimeout = completedInTime,
+            ).also {
+                Log.i(TAG, "prepareSelfUninstall: thawed ~$thawedCount of ${frozen.size}, remaining=${stillFrozen.size}, ok=$completedInTime")
+            }
+        }
     }
+
+    data class PrepareUninstallResult(
+        val attempted: Int,
+        val remaining: Int,
+        val completedWithinTimeout: Boolean,
+    )
 
     // ── Shelter (freeze) an app ────────────────────────────────────────────────
 
@@ -78,6 +113,10 @@ class ShelterManager(private val context: Context) {
         packageName: String,
         permissionsToBlock: List<String> = PRIVACY_PERMISSIONS
     ): Boolean {
+        if (shutdownInProgress) {
+            Log.w(TAG, "REFUSED to shelter $packageName: shutdown in progress")
+            return false
+        }
         // ── Safety gate ──────────────────────────────────────────────────────
         // Every shelter path funnels through this single chokepoint. See the
         // rejection reason in logcat whenever something refuses to freeze.
@@ -95,6 +134,7 @@ class ShelterManager(private val context: Context) {
                 // "Failure: ... already disabled".
                 if (result.contains("new state: disabled-user")) {
                     Log.i(TAG, "ADB sheltered: $packageName")
+                    onShelterSuccess(packageName)
                     true
                 } else {
                     Log.e(TAG, "ADB shelter unexpected output: $result")
@@ -106,11 +146,17 @@ class ShelterManager(private val context: Context) {
             }
         }
         if (!isDeviceOwner) return false
-        // Hide first — if hiding fails, abort before suspending (prevents zombie suspended-but-visible state).
-        // setApplicationHidden returns false on failure without throwing, so we check both.
         val hidden = runCatching {
             dpm.setApplicationHidden(admin, packageName, true)
-        }.getOrElse { false }
+        }.getOrElse { error ->
+            if (error is SecurityException) {
+                Log.e(TAG, "setApplicationHidden SecurityException for $packageName (Android 14 user-control rule?): ${error.message}")
+                reportDpmFailure(packageName, "Cannot freeze: protected by OS user-control rule (${error.message ?: "SecurityException"})")
+            } else {
+                Log.e(TAG, "setApplicationHidden failed for $packageName: $error")
+            }
+            false
+        }
         if (!hidden) {
             Log.e(TAG, "Failed to hide $packageName — aborting shelter")
             return false
@@ -119,7 +165,14 @@ class ShelterManager(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 dpm.setPackagesSuspended(admin, arrayOf(packageName), true)
             }
-        }.onFailure { Log.w(TAG, "Suspend failed for $packageName (hidden but not suspended): $it") }
+        }.onFailure { error ->
+            if (error is SecurityException) {
+                Log.w(TAG, "setPackagesSuspended SecurityException for $packageName: ${error.message}")
+                reportDpmFailure(packageName, "Could not suspend (hidden only): ${error.message ?: "SecurityException"}")
+            } else {
+                Log.w(TAG, "Suspend failed for $packageName (hidden but not suspended): $error")
+            }
+        }
         permissionsToBlock.forEach { perm ->
             runCatching {
                 dpm.setPermissionGrantState(
@@ -129,14 +182,35 @@ class ShelterManager(private val context: Context) {
             }
         }
         Log.i(TAG, "Sheltered: $packageName")
+        onShelterSuccess(packageName)
         return true
+    }
+
+    private fun onShelterSuccess(packageName: String) {
+        runCatching {
+            kotlinx.coroutines.runBlocking {
+                com.shelterpro.feature.Round3Prefs.incrementFreezeCount(context)
+                val shouldClearCache = com.shelterpro.feature.Round3Prefs
+                    .autoClearCacheOnFreezeFlow(context).first()
+                if (shouldClearCache) {
+                    com.shelterpro.feature.CacheCleaner.clearCache(context, packageName)
+                }
+            }
+        }.onFailure { Log.w(TAG, "onShelterSuccess side-effects failed for $packageName: $it") }
     }
 
     // ── Unshelter (thaw) an app — instantly usable ────────────────────────────
 
     fun unshelterApp(packageName: String): Boolean {
+        if (packageName in PROTECTED_PACKAGES) {
+            Log.w(TAG, "REFUSED to unshelter $packageName: in PROTECTED_PACKAGES")
+            return false
+        }
+        if (packageName == context.packageName) {
+            Log.w(TAG, "REFUSED to unshelter $packageName: cannot thaw ShelterPro itself")
+            return false
+        }
         var ok = false
-        // Always try ADB first — handles apps frozen via pm disable-user
         if (isAdbReady) {
             ok = runCatching {
                 val result = adbClient.runShell("pm enable --user 0 $packageName")
@@ -208,6 +282,10 @@ class ShelterManager(private val context: Context) {
         permissionsToBlock: List<String> = PRIVACY_PERMISSIONS,
         exceptions: Set<String> = emptySet(),
     ) {
+        if (shutdownInProgress) {
+            Log.w(TAG, "REFUSED shelterAllUserApps: shutdown in progress")
+            return
+        }
         val pkgs = getActiveApps()
             .filter { it !in EXCLUDED_FROM_AUTO_FREEZE }
             .filter { it !in exceptions }
@@ -218,10 +296,19 @@ class ShelterManager(private val context: Context) {
         pkgs.forEach { shelterApp(it, permissionsToBlock) }
     }
 
-    /** Freeze all non-essential system/firmware apps (skips PROTECTED + EXCLUDED_FROM_AUTO_FREEZE). */
-    fun shelterAllSystemApps(permissionsToBlock: List<String> = PRIVACY_PERMISSIONS) {
+    /** Freeze all non-essential system/firmware apps (skips PROTECTED + EXCLUDED_FROM_AUTO_FREEZE + user [exceptions]). */
+    fun shelterAllSystemApps(
+        permissionsToBlock: List<String> = PRIVACY_PERMISSIONS,
+        exceptions: Set<String> = emptySet(),
+    ) {
+        if (shutdownInProgress) {
+            Log.w(TAG, "REFUSED shelterAllSystemApps: shutdown in progress")
+            return
+        }
         val owner = isDeviceOwner
-        val pkgs = getShelterableSystemApps().filter { !isAppShelteredInternal(it, owner) }
+        val pkgs = getShelterableSystemApps()
+            .filter { it !in exceptions }
+            .filter { !isAppShelteredInternal(it, owner) }
         if (isAdbReady) {
             adbBatchDisable(pkgs)
             return
@@ -257,26 +344,64 @@ class ShelterManager(private val context: Context) {
      */
     fun unshelterBatch(pkgs: Collection<String>, chunkSize: Int = 20) {
         if (pkgs.isEmpty()) return
-        // ADB batch pm enable
+        val safePkgs = pkgs.filter { pkg ->
+            if (pkg in PROTECTED_PACKAGES) {
+                Log.w(TAG, "BATCH UNSHELTER REFUSED $pkg: in PROTECTED_PACKAGES")
+                false
+            } else if (pkg == context.packageName) {
+                Log.w(TAG, "BATCH UNSHELTER REFUSED $pkg: cannot thaw ShelterPro itself")
+                false
+            } else true
+        }
+        if (safePkgs.isEmpty()) return
         if (isAdbReady) {
-            pkgs.chunked(chunkSize).forEach { chunk ->
+            safePkgs.chunked(chunkSize).forEach { chunk ->
                 val cmd = chunk.joinToString("; ") { "pm enable --user 0 $it" }
                 runCatching { adbClient.runShell(cmd) }
                     .onFailure { Log.e(TAG, "ADB batch enable failed: $it") }
             }
         }
-        // DPM layer — one call per package (no batch DPM API), but this is fast
-        // because it's in-process, not over ADB.
         if (isDeviceOwner) {
-            pkgs.forEach { pkg ->
+            safePkgs.forEach { pkg ->
                 runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         dpm.setPackagesSuspended(admin, arrayOf(pkg), false)
                     }
                     dpm.setApplicationHidden(admin, pkg, false)
-                }.onFailure { Log.e(TAG, "DPM unshelter failed $pkg: $it") }
+                }.onFailure { error ->
+                    if (error is SecurityException) {
+                        Log.e(TAG, "DPM unshelter SecurityException $pkg (Android 14 user-control?): ${error.message}")
+                    } else {
+                        Log.e(TAG, "DPM unshelter failed $pkg: $error")
+                    }
+                }
             }
         }
+    }
+
+    fun selfHealProtectedPackages(): List<String> {
+        val pm = context.packageManager
+        val owner = isDeviceOwner
+        val installed = PROTECTED_PACKAGES.filter { pkg ->
+            runCatching { pm.getApplicationInfo(pkg, 0); true }.getOrElse { false }
+        }
+        val frozen = installed.filter { pkg ->
+            val hiddenByDpm = owner && runCatching {
+                dpm.isApplicationHidden(admin, pkg)
+            }.getOrElse { false }
+            val suspendedByDpm = owner && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                runCatching { dpm.isPackageSuspended(admin, pkg) }.getOrElse { false }
+            val disabledByAdb = runCatching {
+                pm.getApplicationEnabledSetting(pkg) ==
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+            }.getOrElse { false }
+            hiddenByDpm || suspendedByDpm || disabledByAdb
+        }
+        if (frozen.isNotEmpty()) {
+            Log.w(TAG, "Self-heal: thawing ${frozen.size} protected pkgs: $frozen")
+            unshelterBatch(frozen)
+        }
+        return frozen
     }
 
     // ── Safety gate (single source of truth for "can I freeze this?") ─────────
@@ -378,8 +503,12 @@ class ShelterManager(private val context: Context) {
         permissionsToBlock: List<String> = PRIVACY_PERMISSIONS,
         exceptions: Set<String> = emptySet(),
     ) {
+        if (shutdownInProgress) {
+            Log.w(TAG, "REFUSED shelterAll: shutdown in progress")
+            return
+        }
         shelterAllUserApps(permissionsToBlock, exceptions)
-        shelterAllSystemApps(permissionsToBlock)
+        shelterAllSystemApps(permissionsToBlock, exceptions)
     }
 
     fun unshelterAll() {
@@ -536,6 +665,22 @@ class ShelterManager(private val context: Context) {
     companion object {
         private const val TAG = "ShelterManager"
 
+        @Volatile
+        var shutdownInProgress: Boolean = false
+
+        data class DpmFailure(val packageName: String, val reason: String, val timestamp: Long = System.currentTimeMillis())
+
+        private val _dpmFailures = MutableSharedFlow<DpmFailure>(
+            replay = 0,
+            extraBufferCapacity = 32,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        val dpmFailures: SharedFlow<DpmFailure> = _dpmFailures.asSharedFlow()
+
+        fun reportDpmFailure(packageName: String, reason: String) {
+            _dpmFailures.tryEmit(DpmFailure(packageName, reason))
+        }
+
         /** Permissions force-denied when an app is sheltered. */
         val PRIVACY_PERMISSIONS = listOf(
             "android.permission.CAMERA",
@@ -598,6 +743,33 @@ class ShelterManager(private val context: Context) {
             "com.android.providers.userdictionary",
             "com.android.providers.calendar",
             "com.android.providers.blockednumber",
+            "com.android.providers.contactkeys",
+            "com.android.providers.partnerbookmarks",
+
+            // ── Google Mainline modules (Android 11+ on GMS devices) ──────
+            // These provide MediaProvider, DocumentsUI, NetworkStack, etc.
+            // on modern Pixel/Motorola/Samsung. Freezing
+            // com.google.android.providers.media.module unmounts /sdcard.
+            "com.google.android.providers.media.module",
+            "com.google.android.providers.media",
+            "com.google.android.providers.media.googleplay",
+            "com.google.android.providers.downloads.module",
+            "com.google.android.documentsui",
+            "com.google.android.tethering",
+            "com.google.android.connectivity.resources",
+            "com.google.android.contactkeys",
+            "com.google.android.healthconnect.controller",
+            "com.google.android.adservices.api",
+            "com.google.android.role.controller",
+            "com.google.android.uwb.resources",
+            "com.google.android.wifi.resources",
+            "com.google.android.wifi.dialog",
+            "com.google.android.appsearch.apk",
+            "com.google.android.safetycore",
+            "com.google.android.safetycenter.resources",
+            "com.google.android.photopicker",
+            "com.google.android.rkpdapp",
+            "com.google.android.sdksandbox",
 
             // ── Play infrastructure — disabling breaks updates and auth ───
             "com.android.vending",
@@ -703,29 +875,94 @@ class ShelterManager(private val context: Context) {
         )
 
         /**
+         * Packages the user is *likely* to want exempted from auto-freeze — TTS engines,
+         * accessibility services, screen readers, and known reader apps that rely on TTS.
+         *
+         * These are NOT auto-added to the user's exception list. Instead:
+         *   • The exceptions picker marks rows matching this set with a star.
+         *   • A "Auto-protect recommended apps" toggle, when on, treats any installed
+         *     package matching this set as an additional exception at freeze time.
+         *
+         * Match is by exact package name OR by prefix when the entry ends in "*".
+         * Wildcards intentionally limited to "prefix*" — keep simple, audit easily.
+         */
+        val RECOMMENDED_EXCEPTIONS = setOf(
+            // ── TTS engines ──────────────────────────────────────────────
+            "com.google.android.tts",                  // Google TTS (most common)
+            "com.svox.pico",                           // Pico TTS (AOSP default)
+            "com.samsung.SMT",                         // Samsung TTS
+            "com.samsung.android.bixby.agent",         // Bixby (Samsung TTS host)
+            "com.huawei.hiai",                         // Huawei AI / TTS
+            "com.iflytek.speechcloud",                 // iFlytek TTS
+            "com.iflytek.vflynote",
+            "com.cerence.cerencetts",                  // Cerence/Nuance TTS
+            "com.googlecode.eyesfree.espeak",          // eSpeak
+            "org.nobody.multitts",                     // MultiTTS
+            "com.acapelagroup.android.tts",            // Acapela TTS
+            "com.reecedunn.espeak",                    // eSpeak fork
+            "com.ivona.tts.oem",                       // Amazon Polly / IVONA
+            "es.codefactory.vocalizertts",             // Vocalizer
+            "com.motorola.tts",                        // Motorola TTS
+
+            // ── Accessibility services / screen readers ──────────────────
+            "com.google.android.marvin.talkback",      // TalkBack (also in PROTECTED already)
+            "net.tvkdevelopment.smartbutton",
+            "com.fmod.android",
+            "com.mediascape.elocance",                 // Elocance reader
+            "com.kunkun.ebookreader",
+            "io.github.gsantner.markor",               // Markor (TTS for markdown)
+
+            // ── Common reader apps that use TTS ──────────────────────────
+            "ua.acclorite.book_story",                 // Book Story (epub reader)
+            "com.flyersoft.moonreader",                // Moon+ Reader
+            "com.flyersoft.moonreaderp",
+            "org.geometerplus.zlibrary.ui.android",    // FBReader
+            "com.atech.android.bibleyounganalysis",
+            "com.media365.reader",
+            "com.foobnix.pdf.reader",                  // Librera Reader
+
+            // ── WTR-LAB / Web Translation Reader Lab ─────────────────────
+            "com.wtrlab.app",
+            "com.wtrlab.reader",
+            "com.wtr_lab.app",
+            "com.wtr_lab.reader",
+            "com.wtr.app",
+            "com.wtr.reader",
+            "wtr.lab.app",
+            "wtrlab.app",
+            "wtrlab.reader",
+
+            // ── Browsers (often used to read on wtr-lab.com) ─────────────
+            "org.mozilla.firefox",
+            "com.brave.browser",
+            "com.duckduckgo.mobile.android",
+        )
+
+        fun isRecommendedException(packageName: String): Boolean =
+            packageName in RECOMMENDED_EXCEPTIONS
+
+        /**
          * Apps excluded from bulk Freeze All / Freeze System operations.
          * These are the user's essential daily apps — freezing them in bulk would make the phone unusable.
          * Individual freeze via the Apps tab still works for each of these.
          */
         val EXCLUDED_FROM_AUTO_FREEZE = setOf(
-            "com.google.android.gm",                 // Gmail
-            "com.google.android.deskclock",          // Clock
-            "com.google.android.calculator",         // Calculator
-            "com.android.chrome",                    // Chrome
-            "com.google.android.contacts",           // Contacts
-            "com.google.android.dialer",             // Google Phone (dialer)
-            "com.google.android.apps.messaging",     // Google Messages (SMS)
-            "com.motorola.dialer",                   // Motorola Dialer
-            "com.motorola.messaging",                // Motorola Messaging
-            "com.samsung.android.incallui",          // Samsung in-call UI
-            "com.samsung.android.messaging",         // Samsung Messages
-            "com.samsung.android.dialer",            // Samsung Dialer
-            "com.android.stk",                       // SIM Toolkit
-            "com.google.android.calendar",           // Calendar
-            "com.google.android.apps.maps",          // Maps
-            "com.motorola.audiorecorder",            // Recorder
-            "com.android.settings",                  // Settings
-            "com.google.android.apps.wellbeing",     // Digital Wellbeing (alarms)
+            "com.google.android.gm",
+            "com.google.android.deskclock",
+            "com.google.android.calculator",
+            "com.google.android.contacts",
+            "com.google.android.dialer",
+            "com.google.android.apps.messaging",
+            "com.motorola.dialer",
+            "com.motorola.messaging",
+            "com.samsung.android.incallui",
+            "com.samsung.android.messaging",
+            "com.samsung.android.dialer",
+            "com.android.stk",
+            "com.google.android.calendar",
+            "com.motorola.audiorecorder",
+            "com.android.settings",
+            "com.google.android.apps.wellbeing",
         )
     }
 }

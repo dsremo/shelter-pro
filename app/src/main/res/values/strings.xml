@@ -7,4 +7,8 @@
     <string name="channel_autofreeze_desc">Notifications for auto-freeze events</string>
     <string name="notification_autofreeze_title">ShelterPro</string>
     <string name="notification_autofreeze_text">Monitoring for auto-freeze</string>
+    <string name="notification_listener_label">ShelterPro notification filter</string>
+    <string name="widget_label">ShelterPro presets</string>
+    <string name="app_lock_overlay_label">ShelterPro App Lock</string>
+    <string name="app_lock_overlay_description">Detects when a locked app comes to the foreground and demands biometric unlock before letting you in. Required for the App Lock feature.</string>
 </resources>

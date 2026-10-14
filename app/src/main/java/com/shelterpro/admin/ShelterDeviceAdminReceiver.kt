@@ -32,17 +32,33 @@ class ShelterDeviceAdminReceiver : DeviceAdminReceiver() {
      * come out clean.
      */
     override fun onDisabled(context: Context, intent: Intent) {
-        Log.i(TAG, "Device admin being disabled — thawing all frozen apps first")
+        Log.i(TAG, "Device admin being disabled — stopping services then thawing all frozen apps")
+        ShelterManager.shutdownInProgress = true
+        runCatching { AutoFreezeService.stop(context) }
+        runCatching { NetworkVpnService.stop(context) }
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        Thread({
             try {
-                runCatching { ShelterManager(context).unshelterAll() }
-                runCatching { AutoFreezeService.stop(context) }
-                runCatching { NetworkVpnService.stop(context) }
+                val shelterManager = ShelterManager(context)
+                val frozen = runCatching { shelterManager.getShelteredApps() }
+                    .getOrElse { error ->
+                        Log.e(TAG, "Failed to list frozen apps during onDisabled: $error")
+                        emptyList()
+                    }
+                if (frozen.isEmpty()) {
+                    Log.i(TAG, "onDisabled: no frozen apps to thaw")
+                    return@Thread
+                }
+                Log.i(TAG, "onDisabled: bulk-thawing ${frozen.size} apps in single batch")
+                if (frozen.size > 400) {
+                    Log.w(TAG, "onDisabled: ${frozen.size} apps exceeds safe goAsync window — best-effort only")
+                }
+                runCatching { shelterManager.unshelterBatch(frozen) }
+                    .onFailure { error -> Log.e(TAG, "onDisabled unshelterBatch failed: $error") }
             } finally {
                 pending.finish()
             }
-        }
+        }, "shelter-admin-disabled-thaw").start()
     }
 
     override fun onReceive(context: Context, intent: Intent) {

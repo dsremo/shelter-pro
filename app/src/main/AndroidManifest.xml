@@ -5,9 +5,13 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
-    <uses-permission android:name="android.permission.BIND_DEVICE_ADMIN" />
+    <!-- BIND_DEVICE_ADMIN is a signature|privileged permission, declared on the
+         receiver itself (see ShelterDeviceAdminReceiver below). Apps cannot
+         actually be granted it via <uses-permission>, so we omit it here. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-permission
@@ -24,6 +28,10 @@
     <!-- Biometric prompt for optional app lock. USE_BIOMETRIC covers both
          fingerprint (post-Q) and device credential fallback. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".ShelterApplication"
@@ -70,11 +78,19 @@
         </receiver>
 
         <!-- ─── VPN service — local network isolation ─── -->
+        <!-- foregroundServiceType="specialUse": "connectedDevice" would imply a
+             physical companion-device link (Wear/auto). The VPN here is a local
+             drop-everything tunnel, so specialUse is the most honest classifier.
+             "systemExempted" used to live here but lint flagged it (it pairs
+             with SCHEDULE_EXACT_ALARM / USE_EXACT_ALARM which we don't need). -->
         <service
             android:name=".service.NetworkVpnService"
             android:exported="false"
-            android:foregroundServiceType="systemExempted"
+            android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="networkIsolationVpn" />
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
@@ -102,5 +118,174 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".admin.DsremoAutoFreezeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shelterpro.action.DSREMO_AUTO_FREEZE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".admin.DsremoAdbFreezeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.shelterpro.action.DSREMO_FREEZE" />
+                <action android:name="com.shelterpro.action.DSREMO_THAW" />
+                <action android:name="com.shelterpro.action.DSREMO_LIST_FROZEN" />
+                <action android:name="com.shelterpro.action.DSREMO_THAW_ALL" />
+                <action android:name="com.shelterpro.action.DSREMO_PANIC" />
+                <action android:name="com.shelterpro.dsremo.SSO_STATUS" />
+                <action android:name="com.shelterpro.dsremo.SSO_BACKUP" />
+                <action android:name="com.shelterpro.dsremo.SSO_RESTORE" />
+                <action android:name="com.shelterpro.action.DSREMO_FREEZE_BLOAT" />
+                <action android:name="com.shelterpro.action.DSREMO_DPM_STATUS" />
+                <action android:name="com.shelterpro.dsremo.AUTO_BACKUP_NOW" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".admin.DsremoBootReceiver"
+            android:exported="false"
+            android:enabled="true"
+            android:directBootAware="true">
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name="com.shelterpro.dsremo.FreezeRequestActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
+            android:name="com.shelterpro.dsremo.PermissionRevokeRequestActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver
+            android:name="com.shelterpro.dsremo.PermissionRestoreAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shelterpro.dsremo.action.RESTORE_PERMISSIONS" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name="com.shelterpro.dsremo.DsremoOAuthCallbackActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dsremo"
+                      android:host="com.shelterpro"
+                      android:path="/oauth/callback" />
+            </intent-filter>
+        </activity>
+
+        <meta-data android:name="com.dsremo.sso.client_id" android:value="com.shelterpro" />
+        <meta-data android:name="com.dsremo.sso.redirect_uri" android:value="dsremo://com.shelterpro/oauth/callback" />
+
+        <receiver
+            android:name=".admin.ScheduledFreezeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shelterpro.action.SCHEDULED_FREEZE" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".service.ShelterNotificationListenerService"
+            android:exported="true"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".service.AppLockOverlayService"
+            android:exported="false"
+            android:label="@string/app_lock_overlay_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/app_lock_overlay_service" />
+        </service>
+
+        <receiver
+            android:name="com.shelterpro.feature.NewPackageInterceptReceiver"
+            android:exported="true">
+            <intent-filter android:priority="900">
+                <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name="com.shelterpro.feature.SleepModeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shelterpro.action.SLEEP_MODE_START" />
+                <action android:name="com.shelterpro.action.SLEEP_MODE_END" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name="com.shelterpro.feature.FocusSessionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shelterpro.action.FOCUS_END" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name="com.shelterpro.feature.BedtimeBroadcastReceiver"
+            android:exported="true"
+            android:permission="android.permission.DEVICE_POWER">
+            <intent-filter>
+                <action android:name="android.app.action.BEDTIME_ENTER" />
+                <action android:name="android.app.action.BEDTIME_EXIT" />
+                <action android:name="android.app.action.WIND_DOWN_STARTED" />
+                <action android:name="android.app.action.WIND_DOWN_ENDED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".widget.PresetWidgetProvider"
+            android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_presets_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.PresetApplyReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shelterpro.widget.APPLY_PRESET" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
